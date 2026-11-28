@@ -60,6 +60,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 RUN groupadd -r scraper && useradd -r -g scraper -d /app -s /usr/sbin/nologin scraper \
     && mkdir -p /data /debug /logs /config /app/plugins \
     && chown -R scraper:scraper /data /debug /logs /config \
+    && ln -s /data /app/data && ln -s /debug /app/debug \
     && chmod 755 / /usr /usr/local /usr/local/bin /app/plugins
 
 VOLUME ["/app/plugins"]
