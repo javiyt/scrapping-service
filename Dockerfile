@@ -82,7 +82,7 @@ LABEL org.opencontainers.image.title="scrapping-service" \
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
     CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/health')"]
 
-CMD ["python", "app/run.py"]
+CMD ["python", "-m", "app.run"]
 
 # ============================================================ mcp (adapter)
 # A small companion image that runs *only* the MCP adapter (``app.mcp``).

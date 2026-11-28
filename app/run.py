@@ -64,10 +64,10 @@ def main():
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""
 Examples:
-  python app/run.py
-  python app/run.py --port 9090
-  python app/run.py --port 9090 --log-level debug
-  python app/run.py --log-level warning --limit-max-requests 1000
+  python -m app.run
+  python -m app.run --port 9090
+  python -m app.run --port 9090 --log-level debug
+  python -m app.run --log-level warning --limit-max-requests 1000
   scrapping-service plugins install my-plugin==1.0.0
   scrapping-service plugins list
         """,

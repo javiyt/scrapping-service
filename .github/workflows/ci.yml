@@ -82,6 +82,21 @@ jobs:
           name: coverage-xml
           path: coverage.xml
 
+  image-startup:
+    name: Production image startup
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build production image
+        run: docker buildx build --target production --load -t scrapping-service-ci .
+
+      - name: Check image and Quadlet startup commands
+        run: scripts/test-image-startup.sh scrapping-service-ci
+
   derived-image:
     name: Derived image smoke test
     runs-on: ubuntu-latest
