@@ -30,6 +30,25 @@ def test_loader_with_zero_entry_points():
         assert result.skipped == []
 
 
+def test_loader_ignores_unrelated_entry_points():
+    """Unrelated entry points must not break startup when no plugins exist."""
+    from importlib.metadata import EntryPoint, EntryPoints
+
+    from app.core.config import Settings
+    from app.plugins.loader import load_plugins
+
+    unrelated = EntryPoints([EntryPoint(name="other", value="example:main", group="other")])
+
+    def entry_points(**kwargs):
+        return unrelated.select(**kwargs) if kwargs else unrelated
+
+    with patch("importlib.metadata.entry_points", side_effect=entry_points):
+        result = load_plugins(Settings.load("configs/config.yaml"), http_client=httpx.AsyncClient())
+
+    assert result.loaded == []
+    assert result.skipped == []
+
+
 def test_loader_rejects_wrong_api_version():
     """Loader must reject plugins with mismatched major api_version."""
     from app.core.config import Settings

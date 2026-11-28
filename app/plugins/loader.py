@@ -303,15 +303,7 @@ def load_plugins(
         eps = metadata.entry_points().get(PLUGIN_ENTRY_POINT_GROUP, [])
     entry_points = list(eps)
 
-    # Validate that the entry point group exists (not just empty)
-    try:
-        all_eps = metadata.entry_points()
-        has_group = PLUGIN_ENTRY_POINT_GROUP in all_eps
-    except TypeError:
-        all_eps = metadata.entry_points()
-        has_group = PLUGIN_ENTRY_POINT_GROUP in all_eps
-
-    if not has_group:
+    if not entry_points:
         logger.debug(
             "Entry point group '%s' not found; skipping plugin loading",
             PLUGIN_ENTRY_POINT_GROUP,
