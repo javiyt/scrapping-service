@@ -20,7 +20,9 @@ overrides can further specialize scrape behavior.
 | `SCRAPER_API_KEYS` | Comma-separated global API keys. |
 | `SCRAPER_SERVER_HOST` | Bind address. |
 | `SCRAPER_SERVER_PORT` | HTTP port. |
-| `SCRAPER_CACHE_BACKEND` | Cache backend (`sqlite` only for now; unknown values fail at startup). |
+| `SCRAPER_CACHE_BACKEND` | Cache backend (`sqlite` default, or `redis`; unknown values fail at startup). |
+| `SCRAPER_CACHE_REDIS_URL` | Redis/Valkey URL (only when `SCRAPER_CACHE_BACKEND=redis`). |
+| `SCRAPER_CACHE_REDIS_KEY_PREFIX` | Redis key prefix (default `scraper:`). |
 | `SCRAPER_CACHE_SQLITE_PATH` | SQLite cache path. |
 | `SCRAPER_CACHE_DEFAULT_TTL_SECONDS` | Default cache TTL. |
 | `SCRAPER_SCRAPER_MAX_CONCURRENCY` | Server-side scrape concurrency cap. |
@@ -77,7 +79,7 @@ proxy:
 
 ```yaml
 cache:
-  backend: sqlite    # 'memory' and 'redis' land in follow-up tickets
+  backend: sqlite    # or 'redis' for a shared Redis/Valkey cache
 ```
 
 The backend is selected by the factory (`app/cache/factory.py`); everything
@@ -86,6 +88,37 @@ above the cache layer depends only on the `CacheBackend` contract
 An unknown value fails fast at startup with an error that names the env var.
 
 Environment override: `SCRAPER_CACHE_BACKEND`.
+
+### Redis/Valkey backend
+
+```yaml
+cache:
+  backend: redis
+  redis_url: redis://localhost:6379/0   # redis://, rediss:// or unix socket
+  redis_key_prefix: "scraper:"
+  redis_socket_timeout_seconds: 5
+  redis_max_connections: 50
+  redis_ssl_cert_reqs: required         # required | none (rediss:// only)
+```
+
+- The client is **redis-py**; Valkey servers are wire-compatible and work
+  with the same client.
+- Entries use a **native TTL** of `soft_ttl + cache_delete_expired_after_seconds`,
+  so expired entries stay readable during the grace window (stale-if-error).
+- `purge(domain)` uses a per-domain index set — `KEYS` is never used.
+- Redis outages are **best effort**: errors are logged (credentials
+  redacted), counted in `cache_backend_errors_total{backend="redis"}`, and
+  treated as cache misses; a circuit breaker skips Redis entirely for 15 s
+  after repeated failures so a dead server adds no latency. The service
+  stays ready while the cache is degraded.
+- Row/size caps are delegated to Redis' `maxmemory-policy` — set
+  `allkeys-lru` (or `volatile-ttl`) on the server; see the deployment guide.
+- The client ships as an optional dependency: `pip install ".[redis]"`,
+  or build the image with `--build-arg INSTALL_REDIS=1`.
+
+Environment overrides: `SCRAPER_CACHE_REDIS_URL`,
+`SCRAPER_CACHE_REDIS_KEY_PREFIX`, `SCRAPER_CACHE_REDIS_SOCKET_TIMEOUT_SECONDS`,
+`SCRAPER_CACHE_REDIS_MAX_CONNECTIONS`, `SCRAPER_CACHE_REDIS_SSL_CERT_REQS`.
 
 ## Cache Maintenance
 

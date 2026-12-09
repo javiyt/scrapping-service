@@ -29,9 +29,8 @@ from app.cache.contract import CacheBackend
 from app.cache.factory import create_cache
 from app.cache.models import CacheEntry
 
-#: Backends every instance of the contract suite runs against.  Follow-up
-#: milestone tickets add ``memory`` and ``redis`` here as they land.
-BACKENDS = ["sqlite"]
+#: Backends every instance of the contract suite runs against.
+BACKENDS = ["sqlite", "redis"]
 
 #: Larger than any realistic page, far below the 10 MB service ceiling.
 LARGE_HTML = "<html>" + ("x" * (2 * 1024 * 1024)) + "</html>"
@@ -57,13 +56,30 @@ def _entry(key: str = "k1", url: str = "https://example.com/a", **overrides: Any
 
 
 @pytest.fixture(params=BACKENDS, ids=BACKENDS)
-def backend(request: pytest.FixtureRequest, tmp_path) -> CacheBackend:
+def backend(request: pytest.FixtureRequest, tmp_path, monkeypatch) -> CacheBackend:
     from app.core.config import Settings
+
+    if request.param == "redis":
+        # Hermetic Redis: fakeredis bound to one shared FakeServer so
+        # close()/open() keep the data (real-server semantics for the
+        # lifecycle tests).  Integration against a real Redis server is
+        # covered by the opt-in tests marked SCRAPER_TEST_REDIS_URL.
+        import fakeredis
+
+        from app.cache import redis_cache as redis_cache_module
+
+        server = fakeredis.FakeServer()
+        monkeypatch.setattr(
+            redis_cache_module,
+            "build_client",
+            lambda settings: fakeredis.FakeStrictRedis(server=server),
+        )
 
     settings = Settings(
         _env_file=None,
         cache_backend=request.param,
         cache_sqlite_path=str(tmp_path / "cache.db"),
+        cache_redis_url="redis://localhost:6379/0",
     )
     cache = create_cache(settings)
     try:
@@ -116,12 +132,7 @@ class TestScrapeEntries:
 
     def test_ttl_expiry(self, backend: CacheBackend) -> None:
         backend.set(_entry(key="live"))
-        backend.set(
-            _entry(
-                key="dead",
-                expires_at=datetime.now(UTC) - timedelta(seconds=1),
-            )
-        )
+        backend.set(_entry(key="dead", expires_at=datetime.now(UTC) - timedelta(seconds=1)))
         backend.set(_entry(key="forever", expires_at=None))
         assert backend.is_expired("live") is False
         assert backend.is_expired("dead") is True

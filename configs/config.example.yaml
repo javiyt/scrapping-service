@@ -84,11 +84,20 @@ auth:
 
 # -------------------------------------------------------------------- Cache
 cache:
-  # Backend: 'sqlite' only for now. 'memory' and 'redis' land in follow-up
-  # tickets of the Cache Backends milestone (see ADR 0002). Unknown values
-  # fail fast at startup with SCRAPER_CACHE_BACKEND in the message.
+  # Backend: 'sqlite' (default) or 'redis' (shared Redis/Valkey cache —
+  # entries survive container restarts and replicas share one cache).
+  # 'memory' lands in a follow-up ticket of the Cache Backends milestone.
+  # Unknown values fail fast at startup with SCRAPER_CACHE_BACKEND in the
+  # message. See docs/adr/0002-cache-backends.md.
   backend: sqlite
   sqlite_path: data/scraper-cache.db
+
+  # Redis/Valkey backend settings (only used when backend: redis).
+  # redis_url: redis://localhost:6379/0   # redis://, rediss:// or unix socket
+  # redis_key_prefix: "scraper:"
+  # redis_socket_timeout_seconds: 5
+  # redis_max_connections: 50
+  # redis_ssl_cert_reqs: required         # required | none (rediss:// only)
   default_ttl_seconds: 21600          # 6 hours
   max_html_size_mb: 10                # Truncate responses larger than this
   stale_if_error: true                # Serve expired cache on fetch failure

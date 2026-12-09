@@ -75,6 +75,13 @@ class Settings(BaseSettings):
     cache_max_html_size_mb: int = 10
     cache_stale_if_error: bool = True
 
+    # ------------------------------------------------------------ Cache Redis
+    cache_redis_url: str = "redis://localhost:6379/0"
+    cache_redis_key_prefix: str = "scraper:"
+    cache_redis_socket_timeout_seconds: int = Field(default=5, ge=1, le=300)
+    cache_redis_max_connections: int = Field(default=50, ge=1, le=1000)
+    cache_redis_ssl_cert_reqs: str = "required"  # "required" | "none" (rediss:// only)
+
     # ------------------------------------------------------------- Cache cleanup
     cache_cleanup_enabled: bool = True
     cache_cleanup_interval_seconds: int = 3600
