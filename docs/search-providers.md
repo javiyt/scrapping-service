@@ -259,6 +259,42 @@ Environment overrides (take priority over YAML): `SCRAPER_SEARCH_DDGS_ENABLED`,
   back to the next provider); "no results" surfaces as a normal empty
   response, not an error. Library exception text is never exposed upstream.
 
+## Camofox
+
+Browser-driven provider: searches run inside the shared Camofox browser
+(see `configs/config.yaml`, top-level `camofox` section, for connection
+settings). Provider-level policy lives in the `search.providers.camofox`
+block:
+
+```yaml
+# configs/config.yaml
+search:
+  providers:
+    camofox:
+      enabled: true
+      max_results: 100        # optional documented result cap (1-100)
+      engine: duckduckgo      # direct web engine: duckduckgo | google
+```
+
+Environment overrides (take priority over YAML):
+`SCRAPER_SEARCH_CAMOFOX_ENABLED`, `SCRAPER_SEARCH_CAMOFOX_MAX_RESULTS`,
+`SCRAPER_SEARCH_CAMOFOX_ENGINE`.
+
+### Camofox web engine
+
+- **`duckduckgo` (default)** — web searches navigate the browser directly
+  to a DuckDuckGo results page: plain result links (no redirect wrapper),
+  no consent interstitial. The engine's own links (`duckduckgo.com`)
+  are filtered as chrome.
+- **`google`** — uses the Camofox `@google_search` macro. Note that Google
+  wraps results in opaque `google.com/goto` redirects (undecodable client
+  side) and serves a consent interstitial from many networks, so pages
+  parsed through Google can yield poor results; that is why DuckDuckGo is
+  the default.
+- Explicit `sources` (`google` / `reddit` / `youtube`) and non-web
+  verticals (`social` → Reddit, `videos` → YouTube) always run through
+  Camofox search macros and are unaffected by the `engine` setting.
+
 ## Degradation matrix
 
 Search availability degrades gracefully — `GET /health` stays I/O-free, and
