@@ -30,7 +30,7 @@ from app.cache.factory import create_cache
 from app.cache.models import CacheEntry
 
 #: Backends every instance of the contract suite runs against.
-BACKENDS = ["sqlite", "redis"]
+BACKENDS = ["sqlite", "redis", "memory"]
 
 #: Larger than any realistic page, far below the 10 MB service ceiling.
 LARGE_HTML = "<html>" + ("x" * (2 * 1024 * 1024)) + "</html>"

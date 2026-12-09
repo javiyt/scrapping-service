@@ -97,7 +97,7 @@ class TestNoDirectSqliteImports:
 
 
 class TestUnsupportedBackend:
-    @pytest.mark.parametrize("name", ["memory", "postgres", "memcached", "diskcache"])
+    @pytest.mark.parametrize("name", ["postgres", "memcached", "diskcache"])
     def test_unknown_backend_fails_fast_with_actionable_message(self, name: str, tmp_path) -> None:
         settings = _settings(
             cache_backend=name,
@@ -116,7 +116,15 @@ class TestUnsupportedBackend:
         assert issubclass(UnsupportedCacheBackendError, ValueError)
 
     def test_supported_backends_list(self) -> None:
-        assert SUPPORTED_CACHE_BACKENDS == ("sqlite", "redis")
+        assert SUPPORTED_CACHE_BACKENDS == ("sqlite", "redis", "memory")
+
+    def test_memory_backend_is_created_and_opened(self) -> None:
+        cache = create_cache(_settings(cache_backend="memory"))
+        try:
+            assert cache.health()["backend"] == "memory"
+            assert cache.health()["status"] == "ok"
+        finally:
+            cache.close()
 
     def test_redis_backend_is_created_and_opened(self, monkeypatch) -> None:
         import fakeredis

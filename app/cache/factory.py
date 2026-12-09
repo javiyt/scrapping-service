@@ -4,9 +4,9 @@ Maps the ``cache_backend`` setting to a concrete :class:`CacheBackend`
 implementation and fails fast with an actionable message on unknown values
 (startup must not limp along with a backend nobody implemented).
 
-Currently ``sqlite`` (default) and ``redis`` (Redis/Valkey, ticket #164) are
-implemented.  ``memory`` arrives in a follow-up ticket of the Cache Backends
-milestone (see ADR 0002, ``docs/adr/0002-cache-backends.md``).
+Currently ``sqlite`` (default), ``redis`` (Redis/Valkey, ticket #164) and
+``memory`` (in-process TTL+LRU, ticket #165) are implemented.
+See ADR 0002, ``docs/adr/0002-cache-backends.md``.
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from app.cache.sqlite_cache import SqliteCache
 from app.core.config import Settings
 
 #: Backend names understood by :func:`create_cache`.
-SUPPORTED_CACHE_BACKENDS = ("sqlite", "redis")
+SUPPORTED_CACHE_BACKENDS = ("sqlite", "redis", "memory")
 
 
 class UnsupportedCacheBackendError(ValueError):
@@ -49,6 +49,13 @@ def create_cache(settings: Settings) -> CacheBackend:
         redis_cache: CacheBackend = RedisCache(settings)
         redis_cache.open()
         return redis_cache
+
+    if name == "memory":
+        from app.cache.memory_cache import MemoryCache
+
+        memory_cache: CacheBackend = MemoryCache(settings)
+        memory_cache.open()
+        return memory_cache
 
     raise UnsupportedCacheBackendError(
         f"Unknown cache_backend {settings.cache_backend!r}. "
