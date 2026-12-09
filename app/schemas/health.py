@@ -4,12 +4,14 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from app.version import __version__
+
 
 class HealthResponse(BaseModel):
     """Response for the ``/health`` endpoint."""
 
     status: str = Field(default="ok", pattern=r"^(ok|degraded|unavailable)$")
-    version: str = "1.0.0"
+    version: str = __version__
     service: str = "scraper-api"
     cache_backend: str = Field(
         default="sqlite",
