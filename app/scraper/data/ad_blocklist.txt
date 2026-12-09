@@ -1,0 +1,117 @@
+# Scrapping-service ad/tracker domain blocklist.
+#
+# Source: derived from the StevenBlack/hosts "unified" list
+#   https://github.com/StevenBlack/hosts
+# License: MIT (c) StevenBlack — https://github.com/StevenBlack/hosts/blob/master/LICENSE.txt
+#
+# This is a curated, trimmed subset of the most common ad/tracker domains,
+# bundled with the service so `block_ads` works out of the box.
+# It is updatable: set SCRAPER_BROWSER_AD_BLOCKLIST_PATH (or
+# browser.ad_blocklist_path in config.yaml) to a file with one domain per
+# line to replace the bundled list entirely (comments with '#', blank lines
+# ignored).
+#
+# One bare domain per line (no scheme, no path).  Matching includes all
+# subdomains: blocking "doubleclick.net" also blocks
+# "stats.doubleclick.net".
+doubleclick.net
+googlesyndication.com
+google-analytics.com
+googletagmanager.com
+googletagservices.com
+googleadservices.com
+googleadsservices.fr
+doubleclick.de
+adnxs.com
+taboola.com
+outbrain.com
+criteo.com
+criteo.net
+rubiconproject.com
+pubmatic.com
+openx.net
+openx.com
+casalemedia.com
+indexww.com
+indexww.ai
+indexww.tv
+contextweb.com
+amazon-adsystem.com
+adsrvr.org
+advertising.com
+2mdn.net
+doubleverify.com
+moatads.com
+scorecardresearch.com
+quantserve.com
+chartbeat.com
+chartbeat.net
+parsely.com
+segment.io
+segment.com
+segmentapis.com
+mixpanel.com
+mparticle.com
+babelive.com
+hotjar.com
+hotjar.io
+fullstory.com
+crazyegg.com
+clicktale.net
+mouseflow.com
+luckerm.com
+kissmetrics.com
+woopra.com
+pendo.io
+amplitude.com
+flurry.com
+crashlytics.com
+bugsnag.com
+sentry.io
+newrelic.com
+nr-data.net
+datadoghq.com
+sumo.com
+sumome.com
+hubspot.com
+hubspot.net
+hs-scripts.com
+hs-analytics.net
+marketo.com
+mktoresp.com
+exacttarget.com
+demandforce.net
+facebook.net
+connect.facebook.net
+staticxx.facebook.com
+an.facebook.com
+ads-twitter.com
+analytics.twitter.com
+static.ads-twitter.com
+licdn.com
+px.ads.linkedin.com
+sp.snapchat.com
+sc-static.net
+analytics.tiktok.com
+business.tiktok.com
+ct.pinterest.com
+s.pinimg.com
+events.reddit.com
+doublepimp.com
+adsafeprotected.com
+integralds.com
+peer39.com
+adj.st
+adap.tv
+mathtag.com
+bluekai.com
+krxd.net
+everesttech.net
+rlcdn.com
+demdrt.net
+agkn.com
+adsymptotic.com
+mediamath.com
+bidswitch.net
+sponsorpay.com
+adsafety.net

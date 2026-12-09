@@ -129,6 +129,9 @@ class CamofoxBrowserBackend:
         proxy_url: str | None = None,
         cookies: list[dict] | None = None,
         extra_headers: dict[str, str] | None = None,
+        block_patterns: list[str] | None = None,
+        block_resources: list[str] | None = None,
+        capture_options: dict[str, Any] | None = None,
     ) -> FetchResult:
         """Fetch *url* through Camofox and return the rendered HTML document.
 
@@ -138,7 +141,15 @@ class CamofoxBrowserBackend:
         uses the document readyState instead).  Per-request proxy /
         extra-headers overrides are not supported by the Camofox service and
         are ignored with a warning, mirroring the Botasaurus backend.
+
+        Ad/domain/resource blocking (ticket #183) has no Camofox equivalent —
+        requested options are reported in ``result.warnings`` instead of
+        failing.  Network capture is best effort: the in-page spy is
+        installed after the document loads, so it captures XHR/fetch calls
+        made *after* load (SPA activity), not the initial page-load calls;
+        the warning says so.
         """
+        warnings: list[str] = []
         if proxy_url:
             logger.warning(
                 "Per-request proxy override is not supported by the Camofox backend; ignoring."
@@ -146,6 +157,11 @@ class CamofoxBrowserBackend:
         if extra_headers:
             logger.warning(
                 "Per-request extra headers are not supported by the Camofox backend; ignoring."
+            )
+        if block_patterns or block_resources:
+            warnings.append(
+                "camofox backend does not support ad/domain/resource blocking; "
+                "the request was served without it."
             )
 
         session: CamofoxSession | None = None
@@ -159,6 +175,18 @@ class CamofoxBrowserBackend:
             await session.navigate(tab, url)
             html = await self._wait_for_html(session, tab, timeout_seconds=timeout_seconds)
             final_url = (tab.url if tab.url else None) or url
+            network_requests = None
+            if capture_options and capture_options.get("capture_requests"):
+                # A one-shot fetch has no interaction window: there is nothing
+                # to read back after the document loads, and Camofox offers no
+                # pre-navigation injection point.  Report it honestly instead
+                # of returning an always-empty capture; the interactive browser
+                # API (/v1/browser/...) supports real capture on Camofox tabs.
+                warnings.append(
+                    "camofox backend cannot capture background network requests "
+                    "during a one-shot fetch; use the interactive browser API "
+                    "(/v1/browser/...) for capture on Camofox tabs."
+                )
             return FetchResult(
                 html=html,
                 status_code=200,
@@ -167,6 +195,8 @@ class CamofoxBrowserBackend:
                 elapsed_ms=int((time.monotonic() - start) * 1000),
                 backend_name=self.name,
                 backend_metadata={"via": "camofox"},
+                warnings=warnings,
+                network_requests=network_requests,
             )
         except (CamofoxError, TimeoutError) as exc:
             raise BrowserError(

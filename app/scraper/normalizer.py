@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from typing import Any
 from urllib.parse import urlparse, urlunparse
 
 
@@ -51,6 +52,7 @@ def make_cache_key(
     cookies: list[dict] | None = None,
     extra_headers: dict[str, str] | None = None,
     impersonate: str | None = None,
+    fetch_options: dict[str, Any] | None = None,
 ) -> str:
     """Return a stable SHA-256 hash for *url* to use as the cache primary key.
 
@@ -75,6 +77,11 @@ def make_cache_key(
 
     if impersonate:
         parts.append(f"impersonate:{impersonate}")
+
+    if fetch_options:
+        # Blocking/capture behaviour changes what the fetch produces, so it
+        # is folded into the key (order-independent).
+        parts.append("fetch_options:" + json.dumps(fetch_options, sort_keys=True))
 
     key_material = "\n".join(parts)
     return hashlib.sha256(key_material.encode("utf-8")).hexdigest()

@@ -116,6 +116,9 @@ class BrowserFetcher:
         proxy_url: str | None = None,
         cookies: list[dict] | None = None,
         extra_headers: dict[str, str] | None = None,
+        block_patterns: list[str] | None = None,
+        block_resources: list[str] | None = None,
+        capture_options: dict[str, Any] | None = None,
     ) -> FetchResult:
         """Fetch a URL with browser rendering.
 
@@ -132,6 +135,13 @@ class BrowserFetcher:
             cookies: Optional browser cookie dictionaries for this request.
             extra_headers: Allowlisted custom headers applied via CDP for
                 this request only.
+            block_patterns: CDP URL patterns (``Network.setBlockedURLs``)
+                blocked for this fetch only (ticket #183).
+            block_resources: Resource types to block; honouring is partial
+                (images are blocked driver-wide) — the rest is reported in
+                ``result.warnings``.
+            capture_options: When ``capture_requests`` is set, bounds for the
+                background XHR/fetch capture installed via an in-page spy.
 
         Returns:
             A :class:`FetchResult` with the full rendered HTML.
@@ -170,6 +180,9 @@ class BrowserFetcher:
             screenshot_path,
             cookies or [],
             extra_headers or {},
+            block_patterns,
+            block_resources,
+            capture_options,
         )
         return result
 
@@ -185,6 +198,9 @@ class BrowserFetcher:
         screenshot_path: str | None,
         cookies: list[dict],
         extra_headers: dict[str, str] | None = None,
+        block_patterns: list[str] | None = None,
+        block_resources: list[str] | None = None,
+        capture_options: dict[str, Any] | None = None,
     ) -> FetchResult:
         """Synchronous browser-fetch (runs in thread-pool)."""
         with self._lock:
@@ -199,6 +215,9 @@ class BrowserFetcher:
                     screenshot_path,
                     cookies,
                     extra_headers,
+                    block_patterns,
+                    block_resources,
+                    capture_options,
                 )
             finally:
                 if self._driver is not None:
@@ -218,10 +237,14 @@ class BrowserFetcher:
         screenshot_path: str | None,
         cookies: list[dict],
         extra_headers: dict[str, str] | None = None,
+        block_patterns: list[str] | None = None,
+        block_resources: list[str] | None = None,
+        capture_options: dict[str, Any] | None = None,
     ) -> FetchResult:
         """Synchronous browser-fetch with exclusive driver access."""
         start = time.monotonic()
         driver = self.driver
+        warnings: list[str] = []
 
         try:
             driver.delete_cookies()
@@ -244,6 +267,10 @@ class BrowserFetcher:
             logger.warning(
                 "Failed to reset/apply custom headers before browser fetch", exc_info=True
             )
+
+        # ---- Request blocking (ticket #183) and network capture spy.
+        self._apply_blocking(driver, block_patterns, block_resources, warnings)
+        script_identifier = self._install_capture_spy(driver, capture_options, warnings)
 
         # Navigate to the URL.
         driver.get(url)
@@ -296,13 +323,137 @@ class BrowserFetcher:
         current_url: str = driver.current_url
         elapsed = int((time.monotonic() - start) * 1000)
 
+        network_requests = self._collect_capture(driver, capture_options, warnings)
+        self._remove_capture_spy(driver, script_identifier)
+        self._clear_blocked_urls(driver)
+
         return FetchResult(
             html=html,
             status_code=200,
             final_url=current_url,
             headers={},
             elapsed_ms=elapsed,
+            warnings=warnings,
+            network_requests=network_requests,
         )
+
+    # ---------------------------------------------------- blocking / capture
+
+    # Resource types the Botasaurus driver blocks at construction time
+    # (``block_images=True`` is always on for this fetcher; stylesheets are
+    # not blocked per-request — reported via warnings instead).
+    _HONOURED_BLOCK_RESOURCES = ("image",)
+
+    def _apply_blocking(
+        self,
+        driver: Any,
+        block_patterns: list[str] | None,
+        block_resources: list[str] | None,
+        warnings: list[str],
+    ) -> Any:
+        """Apply URL blocking via ``Network.setBlockedURLs`` and report the
+        resource types this backend cannot honour.
+
+        Best effort: a failure to install blocking is reported as a warning,
+        never a fetch failure.
+        """
+        for resource in block_resources or []:
+            if resource not in self._HONOURED_BLOCK_RESOURCES:
+                warnings.append(
+                    f"botasaurus backend cannot honour block_resources='{resource}' "
+                    "per request; the request was served without it."
+                )
+        if not block_patterns:
+            return None
+        try:
+            from botasaurus_driver import cdp
+
+            driver.run_cdp_command(cdp.network.set_blocked_ur_ls(urls=list(block_patterns)))
+        except Exception:
+            logger.warning("Failed to apply blocked-URL patterns", exc_info=True)
+            warnings.append(
+                "botasaurus backend failed to apply ad/domain blocking for this request."
+            )
+        return None
+
+    def _install_capture_spy(
+        self, driver: Any, capture_options: dict[str, Any] | None, warnings: list[str]
+    ) -> Any:
+        """Install the network capture spy on every new document.  Returns
+        the script identifier (best effort) or ``None``."""
+        if not (capture_options and capture_options.get("capture_requests")):
+            return None
+        try:
+            from app.scraper.network_policy import NETWORK_SPY_JS
+
+            response = driver.run_on_new_document(NETWORK_SPY_JS)
+            if isinstance(response, dict):
+                return response.get("scriptId") or response.get("scriptIdentifier")
+            return None
+        except Exception:
+            logger.warning("Failed to install network capture spy", exc_info=True)
+            warnings.append(
+                "botasaurus backend failed to install the network capture spy; "
+                "no requests were captured."
+            )
+            return None
+
+    def _collect_capture(
+        self, driver: Any, capture_options: dict[str, Any] | None, warnings: list[str]
+    ) -> list[dict[str, Any]] | None:
+        """Read and filter the spy's records into the bounded capture list."""
+        if not (capture_options and capture_options.get("capture_requests")):
+            return None
+        from app.scraper.network_policy import (
+            NetworkCaptureCollector,
+            parse_capture_options,
+        )
+
+        collector = NetworkCaptureCollector(parse_capture_options(capture_options))
+        try:
+            raw = driver.run_js("return window.__scraperCapture || []")
+        except Exception:
+            logger.warning("Failed to read network capture", exc_info=True)
+            warnings.append("botasaurus backend failed to read the network capture.")
+            return []
+        if not isinstance(raw, list):
+            return []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            collector.record(
+                url=str(item.get("url") or ""),
+                method=str(item.get("method") or "GET"),
+                status=item.get("status"),
+                content_type=str(item.get("content_type") or ""),
+                resource_type=str(item.get("resource_type") or "xhr"),
+                body=item.get("body"),
+            )
+        return collector.to_list()
+
+    def _remove_capture_spy(self, driver: Any, script_identifier: Any) -> None:
+        """Remove the new-document spy so the shared driver stays clean."""
+        if script_identifier is None:
+            return
+        try:
+            from botasaurus_driver import cdp
+
+            driver.run_cdp_command(
+                cdp.page.remove_script_to_evaluate_on_new_document(
+                    script_id=script_identifier  # type: ignore[arg-type]
+                )
+            )
+        except Exception:
+            logger.debug("Failed to remove network capture spy", exc_info=True)
+
+    def _clear_blocked_urls(self, driver: Any) -> None:
+        """Reset blocked URLs so the shared driver doesn't leak the policy."""
+        try:
+            from botasaurus_driver import cdp
+
+            driver.run_cdp_command(cdp.network.set_blocked_ur_ls(urls=[]))
+        except Exception:
+            logger.debug("Failed to reset blocked URLs", exc_info=True)
 
     # --------------------------------------------------------------- scroll
 

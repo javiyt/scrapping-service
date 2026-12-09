@@ -34,6 +34,10 @@ class FetchResult:
     for the HTTP fetcher) so the service can record it in cache metadata and
     backend metrics without depending on a specific fetcher implementation.
     ``backend_metadata`` carries small, safe backend-specific details.
+    ``warnings`` reports capabilities the backend could not honour (e.g. a
+    blocking or capture option the engine does not support); ``network_requests``
+    carries the bounded list of captured background XHR/fetch calls when
+    network capture was requested (ticket #183).
     """
 
     def __init__(
@@ -45,6 +49,8 @@ class FetchResult:
         elapsed_ms: int = 0,
         backend_name: str | None = None,
         backend_metadata: dict[str, Any] | None = None,
+        warnings: list[str] | None = None,
+        network_requests: list[dict[str, Any]] | None = None,
     ) -> None:
         self.html = html
         self.status_code = status_code
@@ -53,6 +59,8 @@ class FetchResult:
         self.elapsed_ms = elapsed_ms
         self.backend_name = backend_name
         self.backend_metadata = backend_metadata or {}
+        self.warnings = warnings or []
+        self.network_requests = network_requests
 
 
 class HttpFetcher:

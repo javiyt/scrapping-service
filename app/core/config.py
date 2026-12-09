@@ -140,6 +140,16 @@ class Settings(BaseSettings):
     browser_primary_backend: str = Field(default="botasaurus")
     browser_fallback_backends: list[str] = Field(default_factory=list)
     browser_max_pool_size: int = Field(default=1, ge=1)
+    # Optional replacement for the bundled ad/tracker blocklist used by
+    # `block_ads` (ticket #183).  One domain per line; subdomains included.
+    # The env override SCRAPER_BROWSER_AD_BLOCKLIST_PATH wins.
+    browser_ad_blocklist_path: str | None = Field(
+        default=None,
+        description=(
+            "Path to a custom ad/tracker domain blocklist file (one domain per "
+            "line). When unset the bundled list is used."
+        ),
+    )
 
     # ------------------------------------------------------------- Security
     security_block_private_ips: bool = True

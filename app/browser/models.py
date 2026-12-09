@@ -23,6 +23,8 @@ __all__ = [
     "BrowserTypeResponse",
     "BrowserEvaluateRequest",
     "BrowserEvaluateResponse",
+    "BrowserCapturedRequest",
+    "BrowserNetworkRequestsResponse",
     "BrowserLink",
     "BrowserSessionCreatedResponse",
     "BrowserSessionDeletedResponse",
@@ -63,6 +65,35 @@ class SnapshotRequest(BaseModel):
 
     include_links: bool = False
     links_limit: int = Field(default=50, ge=1, le=500)
+
+
+class BrowserCapturedRequest(BaseModel):
+    """One captured background XHR/fetch request/response (ticket #183).
+
+    Request headers are never included — the capture never records them.
+    Only textual response bodies within the size cap are kept.
+    """
+
+    url: str
+    method: str
+    status: int | None = None
+    content_type: str = ""
+    resource_type: str = "xhr"
+    body: str | None = None
+    body_truncated: bool = False
+
+
+class BrowserNetworkRequestsResponse(BaseModel):
+    """Background network requests captured on a tab since the last navigation."""
+
+    session_id: str
+    tab_id: str
+    entries: list[BrowserCapturedRequest]
+    truncated: bool = Field(
+        default=False,
+        description="True when the capture hit its entry cap and dropped older entries.",
+    )
+    provider: BrowserProviderMetadata
 
 
 class BrowserLink(BaseModel):
