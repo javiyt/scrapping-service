@@ -229,6 +229,25 @@ _SNAPSHOT_REF_PATTERN = re.compile(r"\[(?:ref=)?(?P<ref>e\d+)(?:,\s*url=\S+)?\]"
 # Child line carrying a link's destination in the bare-ref form:
 # ``  - /url: https://...`` (one indent level deeper than its parent link).
 _SNAPSHOT_URL_CHILD_PATTERN = re.compile(r"^-\s+/url:\s*(?P<url>\S+)")
+# Node markers on snapshot content lines (``- text: ...``, ``- paragraph:
+# ...``); the marker is chrome, the payload after it is the content.
+_SNAPSHOT_NODE_MARKER_PATTERN = re.compile(
+    r"^-\s+(?:text|paragraph|paragraphs|StaticText|generic|span|strong|emphasis)\s*:\s*(?P<rest>.*)$"
+)
+
+
+def _is_breadcrumb(text: str | None) -> bool:
+    """Whether ``text`` is a URL breadcrumb, not a human-readable title.
+
+    Search engines emit cite/breadcrumb links whose visible text is the
+    result URL (``https://www.espn.com › nfl › team``) or starts with the
+    raw scheme; the real title lives on a sibling node.
+    """
+    if not text:
+        return False
+    if text.startswith(("http://", "https://")):
+        return True
+    return " › " in text
 
 
 def _child_url(lines: list[str], index: int, line: str) -> str:
@@ -343,9 +362,18 @@ def _extract_snippet_text(window: str) -> str | None:
             continue
         if line.startswith("- link"):
             continue
+        if line.startswith("- heading"):
+            continue
         if _SNAPSHOT_URL_CHILD_PATTERN.match(line):
             continue
+        marker = _SNAPSHOT_NODE_MARKER_PATTERN.match(line)
+        if marker is not None:
+            line = marker.group("rest").strip()
+            if not line:
+                continue
         if re.fullmatch(r"(https?://\S+|/\S*|\d+(?:\.\d+)?\w*)", line):
+            continue
+        if _is_breadcrumb(line):
             continue
         if re.fullmatch(r"\d+\s+(minutes?|hours?|days?|weeks?|months?|years?)\s+ago", line, re.I):
             continue
@@ -659,7 +687,7 @@ class CamofoxSearchProvider:
         )
 
         candidates: list[CamofoxLink] = []
-        seen_urls: set[str] = set()
+        index_of_url: dict[str, int] = {}
         for link in links.links:
             host = _host_of(link.url)
             # An empty host tuple means "no inclusion filtering" (web results
@@ -669,9 +697,14 @@ class CamofoxSearchProvider:
                 continue
             if nav.chrome_hosts and _host_matches(host, nav.chrome_hosts):
                 continue
-            if link.url in seen_urls:
+            if link.url in index_of_url:
+                # Engines emit a breadcrumb cite link and the real title link
+                # for the same URL; keep whichever carries the better text.
+                existing = candidates[index_of_url[link.url]]
+                if _is_breadcrumb(existing.text) and not _is_breadcrumb(link.text):
+                    candidates[index_of_url[link.url]] = link
                 continue
-            seen_urls.add(link.url)
+            index_of_url[link.url] = len(candidates)
             candidates.append(link)
 
         results: list[SearchResult] = []
@@ -682,14 +715,12 @@ class CamofoxSearchProvider:
             if not title:
                 continue
             snippet: str | None = None
-            if snapshot.snapshot:
+            if snapshot.snapshot and snapshot_link is not None and snapshot_link.ref:
                 # The snippet is the text that follows the *candidate's own*
-                # link node in the accessibility tree (its ref), not the ref
-                # of a sibling node that happens to carry the same URL.
-                for link in snapshot_links:
-                    if link.ref and _url_match(candidate.url, link.url or ""):
-                        snippet = snippets.get(link.ref)
-                        break
+                # title link node (the titled-priority snapshot match), not
+                # the ref of a sibling node that happens to carry the same URL
+                # (e.g. a breadcrumb cite link sharing the result URL).
+                snippet = snippets.get(snapshot_link.ref)
             if snippet is not None and not snippet.strip():
                 snippet = None
             rank += 1
@@ -705,19 +736,6 @@ class CamofoxSearchProvider:
                 )
             )
         return results
-
-    @staticmethod
-    def _snapshot_link_for_url(
-        url: str, snapshot_links: list[_SnapshotLink]
-    ) -> _SnapshotLink | None:
-        """Find the snapshot link node carrying ``url`` (exact, then prefix)."""
-        for link in snapshot_links:
-            if link.url and link.url.rstrip("/") == url.rstrip("/"):
-                return link
-        for link in snapshot_links:
-            if link.url and url.startswith(link.url.rstrip("/")[: max(1, len(link.url) - 1)]):
-                return link
-        return None
 
     @staticmethod
     def _title_for(candidate: CamofoxLink, snapshot_link: _SnapshotLink | None) -> str | None:
@@ -765,11 +783,15 @@ class CamofoxSearchProvider:
 
 # ================================================================== helpers
 def _snapshot_link_for_url(url: str, snapshot_links: list[_SnapshotLink]) -> _SnapshotLink | None:
-    """Find the snapshot link node carrying ``url`` (exact, then prefix)."""
-    for link in snapshot_links:
-        if link.url and _url_match(url, link.url):
-            return link
-    return None
+    """Find the best snapshot link node carrying ``url``.
+
+    Breadcrumb cite nodes share the result URL with the real title node;
+    a node with non-breadcrumb text always wins.
+    """
+    matches = [link for link in snapshot_links if link.url and _url_match(url, link.url)]
+    titled = [link for link in matches if link.text and not _is_breadcrumb(link.text)]
+    pool = titled or matches
+    return pool[0] if pool else None
 
 
 def _host_of(url: str) -> str | None:
