@@ -47,6 +47,7 @@ from app.search.providers.camofox.provider import (
     _collect_snippets,
     _host_matches,
     _host_of,
+    _is_breadcrumb,
     _parse_snapshot_links,
 )
 
@@ -360,6 +361,69 @@ def duckduckgo_page() -> dict[str, Any]:
             snapshot=DUCKDUCKGO_SNAPSHOT,
             refs_count=3,
             total_chars=len(DUCKDUCKGO_SNAPSHOT),
+        ),
+    )
+
+
+# A realistic DuckDuckGo results page (mirrors the live Camofox snapshot):
+# each result carries a breadcrumb cite link and a title link *sharing the
+# same URL*, the description on a ``- text:`` node, and engine chrome.
+DDG_RESULT_SNAPSHOT = """
+- listitem [e26]:
+  - article:
+    - link "Search domain espn.com" [e28]:
+      - /url: /?q=depth+chart+site:www.espn.com
+    - paragraph: ESPN
+    - link "https://www.espn.com › nfl › team › depth" [e29]:
+      - /url: https://www.espn.com/nfl/team/depth/_/name/mia
+      - paragraph: https://www.espn.com › nfl › team › depth
+    - heading "Miami Dolphins 2026 NFL Depth Chart - ESPN" [level=2]:
+      - link "Miami Dolphins 2026 NFL Depth Chart - ESPN" [e30]:
+        - /url: https://www.espn.com/nfl/team/depth/_/name/mia
+    - text: The 2026 Miami Dolphins depth chart lists starters and backups.
+- listitem [e43]:
+  - article:
+    - link "https://www.miamidolphins.com › team › depth-chart" [e46]:
+      - /url: https://www.miamidolphins.com/team/depth-chart
+    - heading "Miami Dolphins Depth Chart" [level=2]:
+      - link "Miami Dolphins Depth Chart" [e47]:
+        - /url: https://www.miamidolphins.com/team/depth-chart
+    - text: Miami Dolphins depth chart lists starters and backups.
+"""
+
+DDG_RESULT_LINKS = [
+    CamofoxLink(
+        url="https://www.espn.com/nfl/team/depth/_/name/mia",
+        text="https://www.espn.com › nfl › team › depth",
+    ),
+    CamofoxLink(
+        url="https://www.espn.com/nfl/team/depth/_/name/mia",
+        text="Miami Dolphins 2026 NFL Depth Chart - ESPN",
+    ),
+    CamofoxLink(
+        url="https://www.miamidolphins.com/team/depth-chart",
+        text="https://www.miamidolphins.com › team › depth-chart",
+    ),
+    CamofoxLink(
+        url="https://www.miamidolphins.com/team/depth-chart", text="Miami Dolphins Depth Chart"
+    ),
+    CamofoxLink(
+        url="https://duckduckgo.com/?q=depth+chart+site:www.espn.com", text="Search domain espn.com"
+    ),
+]
+
+
+def ddg_result_page() -> dict[str, Any]:
+    return dict(
+        navigate=CamofoxNavigateResult(
+            ok=True, url="https://duckduckgo.com/?q=Miami+Dolphins+depth+chart", title="DuckDuckGo"
+        ),
+        links=CamofoxLinks(links=DDG_RESULT_LINKS, total=len(DDG_RESULT_LINKS), limit=100),
+        snapshot=CamofoxSnapshot(
+            url="https://duckduckgo.com/?q=Miami+Dolphins+depth+chart",
+            snapshot=DDG_RESULT_SNAPSHOT,
+            refs_count=5,
+            total_chars=len(DDG_RESULT_SNAPSHOT),
         ),
     )
 
@@ -1075,6 +1139,42 @@ class TestDirectWebEngine:
     async def test_diagnostics_reports_the_web_engine(self):
         assert make_provider().diagnostics()["web_engine"] == "duckduckgo"
         assert make_provider(engine="google").diagnostics()["web_engine"] == "google"
+
+
+class TestBreadcrumbHandling:
+    """Breadcrumb cite links must not steal titles/snippets from real results."""
+
+    async def test_title_link_wins_over_breadcrumb_cite(self):
+        client = FakeCamofoxClient(**ddg_result_page())
+        provider = make_provider(client)
+        response = await provider.search(
+            SearchQuery(query="Miami Dolphins depth chart", provider="camofox")
+        )
+        first, second = response.results
+        assert first.url == "https://www.espn.com/nfl/team/depth/_/name/mia"
+        assert first.title == "Miami Dolphins 2026 NFL Depth Chart - ESPN"
+        assert first.snippet == "The 2026 Miami Dolphins depth chart lists starters and backups."
+        assert second.url == "https://www.miamidolphins.com/team/depth-chart"
+        assert second.title == "Miami Dolphins Depth Chart"
+        assert second.snippet is not None
+        # Engine chrome (the DDG "search domain" link) never becomes a result.
+        assert all("duckduckgo.com" not in result.url for result in response.results)
+
+    def test_is_breadcrumb(self):
+        assert _is_breadcrumb("https://www.espn.com › nfl › team") is True
+        assert _is_breadcrumb("https://example.com") is True
+        assert _is_breadcrumb("Miami Dolphins 2026 Roster") is False
+        assert _is_breadcrumb(None) is False
+        assert _is_breadcrumb("") is False
+
+    def test_snippet_strips_node_markers_and_skips_breadcrumbs(self):
+        text = (
+            '- link "One" [e1]:\n  - /url: https://a.example/one\n'
+            "  - paragraph: https://a.example › path\n"
+            "  - text: The real description sentence here.\n"
+        )
+        snippets = _collect_snippets(text, ["e1"])
+        assert snippets == {"e1": "The real description sentence here."}
 
 
 class TestEngineConfig:
