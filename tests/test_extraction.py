@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from app.scraper.extractor import ExtractionError, extract
+from app.scraper.extractor import MAX_REGEX_LENGTH, MAX_XPATH_LENGTH, ExtractionError, extract
 
 # =========================================================================
 # Fixtures – sample HTML snippets
@@ -555,3 +555,131 @@ class TestRegexTransform:
             },
         )
         assert result["name"] is None
+
+
+# =========================================================================
+# New locators inside nested object fields
+# =========================================================================
+
+
+class TestNestedNewLocators:
+    def test_nested_object_with_xpath_field(self):
+        html = PRODUCT_CARDS_HTML
+        result = extract(
+            html,
+            {
+                "cards": {
+                    "selector": ".product-card",
+                    "type": "object",
+                    "multiple": True,
+                    "fields": {
+                        "title": {"xpath": ".//h2", "type": "text"},
+                        "price": {"xpath": ".//span[@class='price']", "type": "text"},
+                    },
+                }
+            },
+        )
+        assert len(result["cards"]) == 2
+        assert result["cards"][0]["title"] == "Widget Alpha"
+        assert result["cards"][0]["price"] == "$19.99"
+        assert result["cards"][1]["title"] == "Widget Beta"
+
+    def test_nested_object_with_text_contains_field(self):
+        html = '<div class="card"><b>Title</b><p>Contains: extra words</p></div>'
+        result = extract(
+            html,
+            {
+                "card": {
+                    "selector": ".card",
+                    "type": "object",
+                    "fields": {
+                        "heading": {"selector": "b", "type": "text"},
+                        "body": {"text_contains": "Contains:", "type": "text"},
+                    },
+                }
+            },
+        )
+        assert result["card"]["heading"] == "Title"
+        assert "Contains: extra words" in result["card"]["body"]
+
+    def test_nested_object_with_regex_transform(self):
+        html = '<div class="card"><p>Price: $42.50</p></div>'
+        result = extract(
+            html,
+            {
+                "card": {
+                    "selector": ".card",
+                    "type": "object",
+                    "fields": {
+                        "price": {
+                            "selector": "p",
+                            "type": "text",
+                            "regex": r"\$(\d+\.\d+)",
+                            "regex_group": 1,
+                        },
+                    },
+                }
+            },
+        )
+        assert result["card"]["price"] == "42.50"
+
+    def test_nested_required_new_locator_fails(self):
+        html = '<div class="card"><p>no price here</p></div>'
+        with pytest.raises(ExtractionError):
+            extract(
+                html,
+                {
+                    "card": {
+                        "selector": ".card",
+                        "type": "object",
+                        "fields": {
+                            "price": {
+                                "text_contains": "Price:",
+                                "type": "text",
+                                "required": True,
+                            },
+                        },
+                    }
+                },
+            )
+
+
+# =========================================================================
+# Safety guards – ReDoS / resource-exhaustion caps
+# =========================================================================
+
+
+class TestSafetyGuards:
+    """Length caps guard against catastrophic backtracking (ReDoS)
+    and resource exhaustion, per ticket #182."""
+
+    def test_oversized_regex_pattern_raises(self):
+        html = "<div><p>John Doe</p></div>"
+        oversized = "a" * (MAX_REGEX_LENGTH + 1)
+        with pytest.raises(ExtractionError, match="exceeds maximum"):
+            extract(
+                html,
+                {"name": {"selector": "p", "type": "text", "regex": oversized}},
+            )
+
+    def test_oversized_text_regex_pattern_raises(self):
+        html = "<div><p>John Doe</p></div>"
+        oversized = "a" * (MAX_REGEX_LENGTH + 1)
+        with pytest.raises(ExtractionError, match="exceeds maximum"):
+            extract(html, {"x": {"text_regex": oversized, "type": "text"}})
+
+    def test_oversized_xpath_raises(self):
+        html = "<div><p>John Doe</p></div>"
+        oversized = "//p" + "[1]" * MAX_XPATH_LENGTH
+        with pytest.raises(ExtractionError, match="exceeds maximum"):
+            extract(html, {"x": {"xpath": oversized, "type": "text"}})
+
+    def test_invalid_regex_pattern_raises(self):
+        html = "<div><p>John Doe</p></div>"
+        with pytest.raises(ExtractionError, match="Invalid regex"):
+            extract(html, {"x": {"selector": "p", "type": "text", "regex": "([unclosed"}})
+
+    def test_invalid_xpath_raises(self):
+        html = "<div><p>John Doe</p></div>"
+        with pytest.raises(ExtractionError, match="Invalid XPath"):
+            extract(html, {"x": {"xpath": "//p[", "type": "text"}})
