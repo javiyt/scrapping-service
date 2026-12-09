@@ -20,7 +20,7 @@ overrides can further specialize scrape behavior.
 | `SCRAPER_API_KEYS` | Comma-separated global API keys. |
 | `SCRAPER_SERVER_HOST` | Bind address. |
 | `SCRAPER_SERVER_PORT` | HTTP port. |
-| `SCRAPER_CACHE_BACKEND` | Cache backend (`sqlite` default, or `redis`; unknown values fail at startup). |
+| `SCRAPER_CACHE_BACKEND` | Cache backend (`sqlite` default, `redis` shared, `memory` in-process; unknown values fail at startup). |
 | `SCRAPER_CACHE_REDIS_URL` | Redis/Valkey URL (only when `SCRAPER_CACHE_BACKEND=redis`). |
 | `SCRAPER_CACHE_REDIS_KEY_PREFIX` | Redis key prefix (default `scraper:`). |
 | `SCRAPER_CACHE_SQLITE_PATH` | SQLite cache path. |
@@ -79,7 +79,7 @@ proxy:
 
 ```yaml
 cache:
-  backend: sqlite    # or 'redis' for a shared Redis/Valkey cache
+  backend: sqlite    # 'redis' (shared) or 'memory' (in-process, dev/tests)
 ```
 
 The backend is selected by the factory (`app/cache/factory.py`); everything
@@ -119,6 +119,21 @@ cache:
 Environment overrides: `SCRAPER_CACHE_REDIS_URL`,
 `SCRAPER_CACHE_REDIS_KEY_PREFIX`, `SCRAPER_CACHE_REDIS_SOCKET_TIMEOUT_SECONDS`,
 `SCRAPER_CACHE_REDIS_MAX_CONNECTIONS`, `SCRAPER_CACHE_REDIS_SSL_CERT_REQS`.
+
+### Memory backend (dev/tests)
+
+```yaml
+cache:
+  backend: memory
+```
+
+Dependency-free, in-process cache with soft TTL, LRU eviction bounded by
+`cache_max_entries` and `cache_max_size_mb`, and thread-safe access — for
+local development, tests and ephemeral deployments that want neither a
+SQLite file nor Redis. It logs a startup warning: the cache is **per-process**
+(not shared across workers/replicas, lost on restart). No extra settings;
+it reuses `cache_max_entries` / `cache_max_size_mb` /
+`cache_delete_expired_after_seconds`.
 
 ## Cache Maintenance
 

@@ -84,9 +84,10 @@ auth:
 
 # -------------------------------------------------------------------- Cache
 cache:
-  # Backend: 'sqlite' (default) or 'redis' (shared Redis/Valkey cache —
-  # entries survive container restarts and replicas share one cache).
-  # 'memory' lands in a follow-up ticket of the Cache Backends milestone.
+  # Backend: 'sqlite' (default), 'redis' (shared Redis/Valkey cache —
+  # entries survive container restarts and replicas share one cache) or
+  # 'memory' (in-process TTL+LRU — dev/tests only: not shared across
+  # workers/replicas and lost on restart; logs a startup warning).
   # Unknown values fail fast at startup with SCRAPER_CACHE_BACKEND in the
   # message. See docs/adr/0002-cache-backends.md.
   backend: sqlite
