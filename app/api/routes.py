@@ -479,6 +479,8 @@ async def scrape_url(
             cookie_config=request.cookies.model_dump(),
             header_config=request.headers.model_dump(),
             impersonate=request.impersonate,
+            block_config=request.block.model_dump(),
+            capture_config=request.capture.model_dump(),
         )
 
         elapsed = int((time.monotonic() - start) * 1000)
@@ -572,6 +574,8 @@ async def scrape_url_v2(
             cookie_config=request.cookies.model_dump(),
             header_config=request.headers.model_dump(),
             impersonate=request.impersonate,
+            block_config=request.block.model_dump(),
+            capture_config=request.capture.model_dump(),
         )
 
         elapsed = int((time.monotonic() - start) * 1000)

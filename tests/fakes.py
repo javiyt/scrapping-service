@@ -227,6 +227,7 @@ class FakeBrowserBackend:
         self._fetch_error = fetch_error or error
         self._fetch_result = fetch_result or result
         self.calls: list[str] = []
+        self.last_kwargs: dict = {}
 
     @property
     def name(self) -> str:
@@ -234,6 +235,7 @@ class FakeBrowserBackend:
 
     async def fetch(self, url: str, **kwargs: Any) -> FetchResult:
         self.calls.append(url)
+        self.last_kwargs = kwargs
         if self._fetch_error is not None:
             raise self._fetch_error
         if self._fetch_result is not None:

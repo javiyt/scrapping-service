@@ -131,6 +131,9 @@ class BrowserBackendOrchestrator:
         proxy_url: str | None = None,
         cookies: list[dict] | None = None,
         extra_headers: dict[str, str] | None = None,
+        block_patterns: list[str] | None = None,
+        block_resources: list[str] | None = None,
+        capture_options: dict[str, Any] | None = None,
     ) -> FetchResult:
         """Try the primary backend, then each fallback exactly once.
 
@@ -155,6 +158,9 @@ class BrowserBackendOrchestrator:
                     proxy_url=proxy_url,
                     cookies=cookies,
                     extra_headers=extra_headers,
+                    block_patterns=block_patterns,
+                    block_resources=block_resources,
+                    capture_options=capture_options,
                 )
             except SecurityError:
                 # A security/invalid-input failure is *not* a browser problem:

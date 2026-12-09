@@ -405,6 +405,9 @@ class AgentBrowserService:
             session.tabs[tab.tab_id] = tab
             session.touch(now)
 
+        if url is not None:
+            await self._install_capture_spy(session, tab)
+
         return BrowserTab(
             tab_id=tab.tab_id,
             url=tab.url,
@@ -505,6 +508,7 @@ class AgentBrowserService:
         if result.title:
             tab.title = result.title
         session.touch(time.time())
+        await self._install_capture_spy(session, tab)
         return result
 
     async def click(
@@ -574,6 +578,91 @@ class AgentBrowserService:
             raise exc.to_public() from exc
         session.touch(time.time())
         return result
+
+    # ------------------------------------------------------------------
+    # Background network capture (ticket #183)
+    # ------------------------------------------------------------------
+
+    async def _install_capture_spy(self, session: _TrackedSession, tab: _TrackedTab) -> None:
+        """Best-effort install of the network capture spy on a freshly loaded
+        document so later XHR/fetch calls (clicks, SPA activity) are recorded
+        and readable via :meth:`network_requests`.
+
+        Capture rides on the sensitive *evaluate* capability (the spy is a
+        fixed service-owned script, but it executes through the same channel
+        and exposes in-page data), so it is skipped when evaluation is not
+        enabled.  Failures never break navigation.
+        """
+        if not session._allows_evaluate():
+            return
+        if self.provider.supports_evaluate is False:
+            return
+        from app.scraper.network_policy import NETWORK_SPY_JS
+
+        try:
+            await self.provider.evaluate(
+                session.provider_session_id, tab.provider_tab_id, NETWORK_SPY_JS
+            )
+        except Exception:  # noqa: BLE001 - capture is optional, never fatal
+            pass
+
+    async def network_requests(
+        self,
+        profile: str | None,
+        session_id: str,
+        tab_id: str,
+        url_contains: list[str] | None = None,
+        max_entries: int = 50,
+        max_body_bytes: int = 65536,
+    ) -> dict[str, Any]:
+        """Read the background XHR/fetch calls captured on *tab_id* since the
+        last navigation, filtered and bounded by the capture policy.
+
+        Requires the evaluate capability (the spy is read through it).  The
+        returned entries never contain request headers; bodies are text-only
+        and size-capped; private/localhost URLs are dropped.
+        """
+        from app.scraper.network_policy import (
+            CaptureOptions,
+            NetworkCaptureCollector,
+        )
+
+        session = self._get_session(profile, session_id)
+        tab = self._get_tab(session, tab_id)
+        if not session._allows_evaluate():
+            raise EvaluateDisabledError("JavaScript evaluation is not enabled for this profile")
+        if self.provider.supports_evaluate is False:
+            raise EvaluateDisabledError("The active provider does not support evaluation")
+        try:
+            result = await self.provider.evaluate(
+                session.provider_session_id,
+                tab.provider_tab_id,
+                "return window.__scraperCapture || [];",
+            )
+        except ProviderError as exc:
+            raise exc.to_public() from exc
+        session.touch(time.time())
+        raw = result.result if isinstance(result.result, list) else []
+        collector = NetworkCaptureCollector(
+            CaptureOptions(
+                enabled=True,
+                url_contains=tuple(str(v) for v in (url_contains or []) if str(v)),
+                max_entries=max_entries,
+                max_body_bytes=max_body_bytes,
+            )
+        )
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            collector.record(
+                url=str(item.get("url") or ""),
+                method=str(item.get("method") or "GET"),
+                status=item.get("status"),
+                content_type=str(item.get("content_type") or ""),
+                resource_type=str(item.get("resource_type") or "xhr"),
+                body=item.get("body"),
+            )
+        return {"entries": collector.to_list(), "truncated": collector.truncated}
 
     # ------------------------------------------------------------------
     # Views

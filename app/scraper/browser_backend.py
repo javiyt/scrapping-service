@@ -60,8 +60,19 @@ class BrowserBackend(Protocol):
         proxy_url: str | None = None,
         cookies: list[dict] | None = None,
         extra_headers: dict[str, str] | None = None,
+        block_patterns: list[str] | None = None,
+        block_resources: list[str] | None = None,
+        capture_options: dict[str, Any] | None = None,
     ) -> FetchResult:
-        """Fetch *url* with browser rendering and return the rendered HTML."""
+        """Fetch *url* with browser rendering and return the rendered HTML.
+
+        ``block_patterns`` are CDP-style URL patterns to block (ads blocklist
+        and/or explicit domains), ``block_resources`` names resource types to
+        block, and ``capture_options`` (when ``capture_requests`` is set)
+        describes the bounded background XHR/fetch capture.  Backends that
+        cannot honour an option must report it in ``result.warnings`` instead
+        of failing (ticket #183 capability pattern).
+        """
         ...
 
     async def health(self) -> bool:
@@ -146,6 +157,9 @@ class ScrapeRequest:
         proxy_url: str | None = None,
         cookies: list[dict] | None = None,
         extra_headers: dict[str, str] | None = None,
+        block_patterns: list[str] | None = None,
+        block_resources: list[str] | None = None,
+        capture_options: dict[str, Any] | None = None,
     ) -> None:
         self.url = url
         self.timeout_seconds = timeout_seconds
@@ -156,6 +170,9 @@ class ScrapeRequest:
         self.proxy_url = proxy_url
         self.cookies = cookies
         self.extra_headers = extra_headers
+        self.block_patterns = list(block_patterns) if block_patterns else None
+        self.block_resources = list(block_resources) if block_resources else None
+        self.capture_options = dict(capture_options) if capture_options else None
 
     def to_kwargs(self) -> dict[str, Any]:
         """Project this request into the keyword arguments a backend's
@@ -169,6 +186,9 @@ class ScrapeRequest:
             "proxy_url": self.proxy_url,
             "cookies": self.cookies,
             "extra_headers": self.extra_headers,
+            "block_patterns": self.block_patterns,
+            "block_resources": self.block_resources,
+            "capture_options": self.capture_options,
         }
 
 

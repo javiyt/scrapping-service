@@ -23,9 +23,11 @@ from app.auth.models import AuthContext
 from app.browser import AgentBrowserService as BrowserService
 from app.browser.models import (
     BrowserCapabilitiesResponse,
+    BrowserCapturedRequest,
     BrowserClickRequest,
     BrowserEvaluateRequest,
     BrowserNavigateRequest,
+    BrowserNetworkRequestsResponse,
     BrowserSession,
     BrowserSessionCreatedResponse,
     BrowserSessionDeletedResponse,
@@ -48,6 +50,12 @@ from app.core.errors import (
     EvaluateDisabledError,
     SecurityError,
     ValidationError,
+)
+from app.scraper.network_policy import (
+    DEFAULT_CAPTURE_MAX_BODY_BYTES,
+    DEFAULT_CAPTURE_MAX_ENTRIES,
+    MAX_CAPTURE_BODY_BYTES,
+    MAX_CAPTURE_ENTRIES,
 )
 
 __all__ = ["browser_router", "get_agent_browser_service"]
@@ -391,6 +399,72 @@ async def evaluate(
         "truncated": result.truncated,
         "error": result.error,
         "error_type": result.error_type,
+        "provider": {"provider": svc.provider.name},
+    }
+
+
+# ------------------------------------------------------------------ network capture
+
+
+@browser_router.get(
+    "/sessions/{session_id}/tabs/{tab_id}/network-requests",
+    response_model=BrowserNetworkRequestsResponse,
+)
+async def network_requests(
+    session_id: str,
+    tab_id: str,
+    url_contains: list[str] | None = Query(
+        default=None,
+        description="Keep only captured URLs containing all of these substrings.",
+    ),
+    max_entries: int = Query(
+        default=DEFAULT_CAPTURE_MAX_ENTRIES,
+        ge=1,
+        le=MAX_CAPTURE_ENTRIES,
+        description="Maximum number of entries returned (older ones are dropped).",
+    ),
+    max_body_bytes: int = Query(
+        default=DEFAULT_CAPTURE_MAX_BODY_BYTES,
+        ge=0,
+        le=MAX_CAPTURE_BODY_BYTES,
+        description="Maximum captured body size per entry (text bodies only).",
+    ),
+    service: BrowserService | None = Depends(get_agent_browser_service),
+    auth_context: AuthContext | None = Depends(get_auth_context),
+):
+    """Read background XHR/fetch calls captured on the tab since the last
+    navigation (ticket #183).
+
+    Captured entries never contain request headers; bodies are textual only,
+    size-capped, and private/localhost URLs are dropped.  Requires the
+    profile's evaluate capability (403 otherwise).
+    """
+    svc = _require_service(service)
+    profile = _profile(auth_context)
+    try:
+        data = await svc.network_requests(
+            profile,
+            session_id,
+            tab_id,
+            url_contains=url_contains,
+            max_entries=max_entries,
+            max_body_bytes=max_body_bytes,
+        )
+    except BrowserSessionError as exc:
+        raise HTTPException(status_code=404, detail=exc.to_dict()) from exc
+    except BrowserSessionExpiredError as exc:
+        raise HTTPException(status_code=410, detail=exc.to_dict()) from exc
+    except BrowserTabError as exc:
+        raise HTTPException(status_code=404, detail=exc.to_dict()) from exc
+    except EvaluateDisabledError as exc:
+        raise HTTPException(status_code=403, detail=exc.to_dict()) from exc
+    except (BrowserProviderError, ProviderError) as exc:
+        raise HTTPException(status_code=502, detail=_provider_error_dict(exc)) from exc
+    return {
+        "session_id": session_id,
+        "tab_id": tab_id,
+        "entries": [BrowserCapturedRequest(**entry) for entry in data["entries"]],
+        "truncated": data["truncated"],
         "provider": {"provider": svc.provider.name},
     }
 

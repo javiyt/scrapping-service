@@ -3,7 +3,7 @@
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.scraper.headers import (
     MAX_HEADERS,
@@ -326,6 +326,105 @@ class HeaderConfig(BaseModel):
 
 
 # =================================================================== Scroll
+class BlockConfig(BaseModel):
+    """Browser hardening options for a scrape (ticket #183).
+
+    Blocking applies to browser-mode fetches only (HTTP mode fetches the
+    document itself and cannot block subresources).  Backends that cannot
+    honour an option report it in the response ``warnings`` instead of
+    failing.
+    """
+
+    block_ads: bool = Field(
+        default=False,
+        description=(
+            "Block the bundled ad/tracker domain list (updatable via "
+            "SCRAPER_BROWSER_AD_BLOCKLIST_PATH)."
+        ),
+    )
+    block_domains: list[str] = Field(
+        default_factory=list,
+        max_length=100,
+        description=("Extra domains to block, subdomains included (e.g. 'ads.example.com')."),
+    )
+    block_resources: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Resource types to block: image, media, font, stylesheet. "
+            "Backend support varies; unsupported types are reported in "
+            "``warnings``."
+        ),
+    )
+
+    @field_validator("block_resources")
+    @classmethod
+    def _check_resources(cls, value: list[str]) -> list[str]:
+        allowed = {"image", "media", "font", "stylesheet"}
+        for item in value:
+            if item not in allowed:
+                raise ValueError(f"Unsupported block_resources entry: {item!r}")
+        return value
+
+
+class CaptureConfig(BaseModel):
+    """Background network capture options for a scrape (ticket #183).
+
+    Captures XHR/fetch calls the page makes (the API data behind it) and
+    returns them as a bounded list.  Request headers are never included;
+    only text bodies (up to ``max_body_bytes``) are kept.
+    """
+
+    capture_requests: bool = Field(
+        default=False,
+        description="Capture background XHR/fetch requests made while loading the page.",
+    )
+    url_contains: list[str] = Field(
+        default_factory=list,
+        max_length=20,
+        description="Keep only captured URLs containing all of these substrings.",
+    )
+    resource_types: list[str] = Field(
+        default_factory=lambda: ["xhr", "fetch"],
+        description="Captured resource types (default: xhr and fetch).",
+    )
+    max_entries: int = Field(
+        default=50,
+        ge=1,
+        le=200,
+        description="Maximum number of captured entries returned.",
+    )
+    max_body_bytes: int = Field(
+        default=65536,
+        ge=0,
+        le=262144,
+        description="Maximum captured body size per entry (bytes; text bodies only).",
+    )
+
+    @field_validator("resource_types")
+    @classmethod
+    def _check_resource_types(cls, value: list[str]) -> list[str]:
+        allowed = {"xhr", "fetch"}
+        for item in value:
+            if item not in allowed:
+                raise ValueError(f"Unsupported capture resource_types entry: {item!r}")
+        return value
+
+
+class CapturedNetworkRequest(BaseModel):
+    """One captured background request/response (ticket #183)."""
+
+    url: str
+    method: str
+    status: int | None = None
+    content_type: str = ""
+    resource_type: str = "xhr"
+    body: str | None = Field(
+        default=None,
+        description="Text body when textual and within the size cap, else ``None``.",
+    )
+    body_truncated: bool = False
+
+
 class ScrollConfig(BaseModel):
     """Scrolling behaviour for JavaScript-rendered pages."""
 
@@ -420,6 +519,22 @@ class ScrapeRequest(BaseModel):
     )
 
     scroll: ScrollConfig = Field(default_factory=ScrollConfig)
+
+    block: BlockConfig = Field(
+        default_factory=BlockConfig,
+        description=(
+            "Ad/domain/resource blocking for browser-mode fetches (ticket #183). "
+            "Unsupported options are reported in the response ``warnings``."
+        ),
+    )
+
+    capture: CaptureConfig = Field(
+        default_factory=CaptureConfig,
+        description=(
+            "Background XHR/fetch capture for browser-mode fetches (ticket #183). "
+            "Captured requests are returned in the response ``network_requests``."
+        ),
+    )
 
     debug: DebugConfig = Field(default_factory=DebugConfig)
 
@@ -555,6 +670,20 @@ class ScrapeResponse(BaseModel):
         description="Structured error when a required extraction field cannot be resolved. "
         "``None`` when extraction succeeds or is disabled.",
     )
+    warnings: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Capability warnings — browser options the backend could not honour "
+            "(e.g. unsupported block_resources entries or capture limitations)."
+        ),
+    )
+    network_requests: list[CapturedNetworkRequest] | None = Field(
+        default=None,
+        description=(
+            "Captured background XHR/fetch requests when ``capture.capture_requests`` "
+            "was requested and a fresh fetch produced them; ``None`` otherwise."
+        ),
+    )
 
 
 # ========================================================== V2 scrape schemas
@@ -605,6 +734,20 @@ class V2ScrapeResponse(BaseModel):
         default=None,
         description="Structured error when a required extraction field cannot be resolved. "
         "``None`` when extraction succeeds or is disabled.",
+    )
+    warnings: list[str] = Field(
+        default_factory=list,
+        description=(
+            "Capability warnings — browser options the backend could not honour "
+            "(e.g. unsupported block_resources entries or capture limitations)."
+        ),
+    )
+    network_requests: list[CapturedNetworkRequest] | None = Field(
+        default=None,
+        description=(
+            "Captured background XHR/fetch requests when ``capture.capture_requests`` "
+            "was requested and a fresh fetch produced them; ``None`` otherwise."
+        ),
     )
 
 

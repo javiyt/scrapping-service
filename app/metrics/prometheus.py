@@ -406,6 +406,21 @@ class MetricsCollector:
                 lines.append(f"{counter_name} {val}")
                 lines.append("")
 
+            # Browser blocking / network-capture counters (ticket #183).
+            # The ``backend`` label is the browser backend name — a bounded
+            # operator-configured set, never user input.
+            for counter_name, help_text in [
+                (
+                    "browser_block_requests_total",
+                    "Browser fetches that requested ad/domain/resource blocking, by backend",
+                ),
+                (
+                    "browser_network_capture_total",
+                    "Browser fetches that requested background network capture, by backend",
+                ),
+            ]:
+                lines.extend(self._cache_result_lines(counter_name, help_text))
+
             # Search request counters (API-level)
             for counter_name, help_text in [
                 ("search_requests_total", "Total search requests received"),

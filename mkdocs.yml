@@ -23,6 +23,7 @@ nav:
   - Getting Started: getting-started.md
   - Configuration: configuration.md
   - Cache Backends: cache.md
+  - Browser Blocking & Capture: browser-blocking.md
   - Search Providers: search-providers.md
   - Transcripts: transcripts.md
   - Plugins: plugins.md

@@ -62,6 +62,9 @@ class BotasaurusBackend:
         proxy_url: str | None = None,
         cookies: list[dict] | None = None,
         extra_headers: dict[str, str] | None = None,
+        block_patterns: list[str] | None = None,
+        block_resources: list[str] | None = None,
+        capture_options: dict[str, Any] | None = None,
     ) -> FetchResult:
         """Fetch *url* through the Botasaurus driver and stamp the result."""
         try:
@@ -75,6 +78,9 @@ class BotasaurusBackend:
                 proxy_url=proxy_url,
                 cookies=cookies,
                 extra_headers=extra_headers,
+                block_patterns=block_patterns,
+                block_resources=block_resources,
+                capture_options=capture_options,
             )
         except ScraperError as exc:
             # The underlying fetcher may raise domain errors; normalise to a

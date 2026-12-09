@@ -36,6 +36,11 @@ from app.scraper.domain_policy import DomainRateLimiter
 from app.scraper.headers import parse_header_config
 from app.scraper.http_fetcher import FetchResult, HttpFetcher
 from app.scraper.impersonating_fetcher import ImpersonatingFetcher
+from app.scraper.network_policy import (
+    DomainBlocklist,
+    parse_capture_options,
+    parse_request_policy,
+)
 from app.scraper.normalizer import make_cache_key
 
 logger = logging.getLogger("scraper-api.service")
@@ -307,6 +312,8 @@ class ScraperService:
         cookie_config: dict[str, Any] | None = None,
         header_config: dict[str, Any] | None = None,
         impersonate: str | None = None,
+        block_config: dict[str, Any] | None = None,
+        capture_config: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Scrape a single URL and return the result dictionary.
 
@@ -329,9 +336,17 @@ class ScraperService:
                 a cached response.
             impersonate: Impersonation profile for HTTP mode (e.g. ``"chrome"``).
                 Falls back to plain httpx when unset or curl_cffi unavailable.
+            block_config: Browser hardening options (``block_ads``,
+                ``block_domains``, ``block_resources`` — ticket #183).
+            capture_config: Background network capture options
+                (``capture_requests``, ``url_contains``, ``max_entries``, …).
+                Both are folded into the cache key so requests with different
+                options never share an entry.
 
         Returns:
-            Dict ready for JSON serialisation.
+            Dict ready for JSON serialisation.  Browser results may carry
+            ``warnings`` (capabilities the backend could not honour) and
+            ``network_requests`` (the bounded capture list).
         """
         # ---- 0. Resolve proxy
         effective_proxy = self._resolve_proxy(proxy_config)
@@ -339,6 +354,8 @@ class ScraperService:
         request_cookies = cookies_for_url(parsed_cookies, url)
         extra_headers = parse_header_config(header_config)
         metrics = get_metrics()
+        policy = parse_request_policy(block_config, self._ad_blocklist())
+        capture = parse_capture_options(capture_config)
 
         # ---- 1. Validate URL
         block_private = self.settings.security_block_private_ips
@@ -358,7 +375,13 @@ class ScraperService:
         # different credentials never share a cache entry, while identical requests can still hit
         # the cache instead of re-fetching. The cache key also scopes to the impersonation profile
         # so requests with different impersonation profiles get their own slots.
-        cache_key = make_cache_key(url, request_cookies, extra_headers, impersonate=impersonate)
+        cache_key = make_cache_key(
+            url,
+            request_cookies,
+            extra_headers,
+            impersonate=impersonate,
+            fetch_options=self._fetch_options_fingerprint(policy, capture),
+        )
         cached: Any = None
 
         if not force_refresh:
@@ -371,7 +394,15 @@ class ScraperService:
                     # fetch fresh; but if that fails we return the stale version.
                     if not expired:
                         logger.info("Cache HIT for %s", url)
-                        return self._entry_to_response(cached, from_cache=True, stale=False)
+                        response = self._entry_to_response(cached, from_cache=True, stale=False)
+                        if capture.is_active:
+                            # A cached entry carries no capture data — say so
+                            # instead of silently returning an empty capture.
+                            response.setdefault("warnings", []).append(
+                                "network capture requested but the response was served from "
+                                "cache; no captured requests are included."
+                            )
+                        return response
 
         # ---- 4. Fetch
         result: FetchResult | None = None
@@ -409,6 +440,8 @@ class ScraperService:
                     proxy_url=effective_proxy,
                     cookies=request_cookies,
                     extra_headers=extra_headers,
+                    block_config=block_config,
+                    capture_config=capture_config,
                 )
             else:  # auto
                 # Try HTTP first (plain or impersonated based on effective_impersonate)
@@ -458,6 +491,8 @@ class ScraperService:
                                         proxy_url=effective_proxy,
                                         cookies=request_cookies,
                                         extra_headers=extra_headers,
+                                        block_config=block_config,
+                                        capture_config=capture_config,
                                     )
                             except (HttpError, TimeoutError, ImportError) as inner_exc:
                                 logger.info(
@@ -476,6 +511,8 @@ class ScraperService:
                                     proxy_url=effective_proxy,
                                     cookies=request_cookies,
                                     extra_headers=extra_headers,
+                                    block_config=block_config,
+                                    capture_config=capture_config,
                                 )
                         else:
                             logger.info(
@@ -491,6 +528,8 @@ class ScraperService:
                                 proxy_url=effective_proxy,
                                 cookies=request_cookies,
                                 extra_headers=extra_headers,
+                                block_config=block_config,
+                                capture_config=capture_config,
                             )
                         used_mode = "browser"
                     else:
@@ -508,6 +547,8 @@ class ScraperService:
                             proxy_url=effective_proxy,
                             cookies=request_cookies,
                             extra_headers=extra_headers,
+                            block_config=block_config,
+                            capture_config=capture_config,
                         )
                         used_mode = "browser"
                     except (BrowserError, ImportError) as browser_exc:
@@ -583,6 +624,13 @@ class ScraperService:
         # ---- 9. Build response
         response = self._entry_to_response(entry, from_cache=False, stale=False)
         response["metadata"]["elapsed_ms"] = elapsed
+        # Surface backend capability warnings and the bounded network capture
+        # (ticket #183).  Cache entries do not carry capture data — only the
+        # fresh fetch that produced this response does.
+        if getattr(result, "warnings", None):
+            response["warnings"] = list(result.warnings)
+        if getattr(result, "network_requests", None) is not None:
+            response["network_requests"] = result.network_requests
         return response
 
     # --------------------------------------------------------------- helpers
@@ -636,12 +684,24 @@ class ScraperService:
         proxy_url: str | None = None,
         cookies: list[dict] | None = None,
         extra_headers: dict[str, str] | None = None,
+        block_config: dict[str, Any] | None = None,
+        capture_config: dict[str, Any] | None = None,
     ) -> FetchResult:
         screenshot_path: str | None = None
         if debug_config.get("screenshot", False):
             ss_dir = self.debug_dir / "screenshots"
             ss_dir.mkdir(parents=True, exist_ok=True)
             screenshot_path = str(ss_dir / f"{int(time.time())}.png")
+
+        policy = parse_request_policy(block_config, self._ad_blocklist())
+        capture = parse_capture_options(capture_config)
+        block_patterns = policy.blocked_url_patterns() if policy.is_active else None
+        block_resources = list(policy.block_resources) if policy.block_resources else None
+        capture_options = capture_config if capture.is_active else None
+        if policy.is_active:
+            get_metrics().inc("browser_block_requests_total", backend=self._browser_backend_name())
+        if capture.is_active:
+            get_metrics().inc("browser_network_capture_total", backend=self._browser_backend_name())
 
         return await self.browser_backend.fetch(
             url=url,
@@ -653,7 +713,52 @@ class ScraperService:
             proxy_url=proxy_url,
             cookies=cookies,
             extra_headers=extra_headers,
+            block_patterns=block_patterns,
+            block_resources=block_resources,
+            capture_options=capture_options,
         )
+
+    # ------------------------------------------------- blocking / capture
+
+    def _ad_blocklist(self) -> DomainBlocklist:
+        """The configured ad/tracker blocklist (bundled by default).
+
+        Cached on the instance: the list is only re-read when the service is
+        rebuilt, keeping per-request cost at a set lookup.
+        """
+        blocklist = getattr(self, "_ad_blocklist_cache", None)
+        if blocklist is None:
+            blocklist = DomainBlocklist.from_settings(self.settings.browser_ad_blocklist_path)
+            self._ad_blocklist_cache = blocklist
+        return blocklist
+
+    @staticmethod
+    def _fetch_options_fingerprint(policy, capture) -> dict[str, Any] | None:
+        """Fold the blocking/capture options into the cache-key material.
+
+        Requests with different blocking or capture behaviour must never
+        share a cache entry (blocked vs unblocked HTML differ; capture is a
+        per-fetch observation).  Returns ``None`` when nothing is active so
+        plain requests hash exactly as before.
+        """
+        if not policy.is_active and not capture.is_active:
+            return None
+        return {
+            "block_ads": policy.block_ads,
+            "block_domains": sorted(policy.block_domains),
+            "block_resources": sorted(policy.block_resources),
+            "capture": capture.is_active,
+            "capture_url_contains": sorted(capture.url_contains),
+            "capture_resource_types": sorted(capture.resource_types),
+            "capture_max_entries": capture.max_entries,
+            "capture_max_body_bytes": capture.max_body_bytes,
+        }
+
+    def _browser_backend_name(self) -> str:
+        try:
+            return self.browser_backend.name
+        except Exception:  # noqa: BLE001 - metric labels must never break a scrape
+            return "browser"
 
     def _looks_blocked(self, result: FetchResult) -> bool:
         """Return ``True`` if the result looks like a block page or empty response."""
