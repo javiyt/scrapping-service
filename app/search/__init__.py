@@ -15,7 +15,7 @@ Public contract:
 Search-specific errors live in :mod:`app.core.errors`.
 """
 
-from app.cache.sqlite_cache import SqliteCache
+from app.cache.contract import CacheBackend
 from app.core.config import Settings
 from app.metrics.prometheus import MetricsCollector
 from app.search.cache import (
@@ -103,7 +103,7 @@ def build_search_router(
 def build_search_cache(
     settings: Settings,
     router: SearchRouter,
-    store: SqliteCache,
+    store: CacheBackend,
     metrics: MetricsCollector | None = None,
 ) -> SearchCache:
     """Build the provider-agnostic search result cache from settings.

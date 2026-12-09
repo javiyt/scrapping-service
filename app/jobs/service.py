@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.auth.resolver import get_profile_resolver
-from app.cache.sqlite_cache import SqliteCache
+from app.cache.contract import CacheBackend
 from app.camofox.client import CamofoxClient
 from app.core.config import Settings
 from app.core.errors import ScraperError
@@ -47,7 +47,7 @@ class JobService:
         self,
         scraper: ScraperService | None,
         settings: Settings,
-        cache: SqliteCache,
+        cache: CacheBackend,
         metrics: MetricsCollector,
         browser_fetcher_pool: BrowserFetcherPool | None = None,
         camofox_client: CamofoxClient | None = None,

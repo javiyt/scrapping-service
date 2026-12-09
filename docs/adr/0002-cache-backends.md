@@ -119,9 +119,21 @@ Implementation order for the milestone: **#163 (contract) → #164 (Redis/Valkey
 → #165 (memory) → #168 (metrics, health, docs, e2e)**. #166/#167 remain open
 but deferred.
 
-### Sync vs async contract
+### Sync vs async contract (revised during #163 implementation)
 
-The contract will be **async** (`async def get/set/purge/...`):
+> **Revision (issue #163, implemented):** the contract shipped as a
+> **synchronous** `typing.Protocol` (`app/cache/contract.py`). Its scope is
+> exactly the `SqliteCache` surface the ticket lists (TTL expiry,
+> stale-if-error, overwrite, namespace isolation, purge-by-domain, stats,
+> max entry size); making `SqliteCache` itself async would rewrite every
+> existing call site and test without changing behavior, which the ticket
+> explicitly rules out ("No behavior change"). The async target state below
+> is preserved as the *reference end state*: if the sync `redis-py` client
+> proves insufficient in #164 (event-loop blocking on large values), the
+> migration is an additive seam — a thin async facade — decided at that
+> point, not a rewrite of all call sites.
+
+The reference end state would be an **async** contract (`async def get/set/purge/...`):
 
 - The call sites (FastAPI handlers, the asyncio `CacheMaintenanceService`) are
   already async, so an async contract costs nothing at the boundaries.
@@ -160,9 +172,12 @@ Consequences for event-loop blocking, stated explicitly:
 
 ## References
 
-- Issue #162 (this ADR) and the Cache Backends milestone (#163–#168).
-- `app/cache/sqlite_cache.py` (current surface), `app/cache/crawl_store.py`
-  (out of scope), `app/cache/maintenance.py` (background cleanup).
+- Issue #162 (this ADR), #163 (contract + factory — shipped as a sync
+  protocol, see revision above) and the Cache Backends milestone (#163–#168).
+- `app/cache/contract.py` (the shipped contract), `app/cache/factory.py`
+  (backend selection), `app/cache/sqlite_cache.py` (reference implementation),
+  `app/cache/crawl_store.py` (out of scope), `app/cache/maintenance.py`
+  (background cleanup).
 - [redis-py](https://github.com/redis/redis-py) (v8.2.0, MIT),
   [valkey-py](https://github.com/valkey-io/valkey-py) (v6.2.0, MIT).
 - ADR 0001: Plugin Model (same decision-recording process).

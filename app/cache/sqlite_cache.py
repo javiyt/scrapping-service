@@ -133,6 +133,25 @@ class SqliteCache:
             self._conn.close()
             self._conn = None
 
+    def health(self) -> dict[str, Any]:
+        """Return a small diagnostics dict for deep health checks.
+
+        Never raises: a broken or unopened backend reports ``status`` != ``ok``.
+        """
+        if self._conn is None:
+            return {"backend": "sqlite", "status": "unavailable", "db_path": self.db_path}
+        try:
+            with self._cursor() as cur:
+                cur.execute("SELECT 1")
+            return {"backend": "sqlite", "status": "ok", "db_path": self.db_path}
+        except Exception as exc:  # pragma: no cover - defensive
+            return {
+                "backend": "sqlite",
+                "status": "error",
+                "db_path": self.db_path,
+                "detail": str(exc),
+            }
+
     # --------------------------------------------------------------- internal
 
     @contextmanager

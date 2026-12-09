@@ -84,6 +84,9 @@ auth:
 
 # -------------------------------------------------------------------- Cache
 cache:
+  # Backend: 'sqlite' only for now. 'memory' and 'redis' land in follow-up
+  # tickets of the Cache Backends milestone (see ADR 0002). Unknown values
+  # fail fast at startup with SCRAPER_CACHE_BACKEND in the message.
   backend: sqlite
   sqlite_path: data/scraper-cache.db
   default_ttl_seconds: 21600          # 6 hours

@@ -101,7 +101,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic import ValidationError as PydanticValidationError
 
-from app.cache.sqlite_cache import SqliteCache
+from app.cache.contract import CacheBackend
 from app.core.config import Settings
 from app.core.errors import (
     NoProviderAvailableError,
@@ -269,12 +269,12 @@ class SearchCache:
     Wraps a :class:`app.search.SearchRouter`: every registered provider
     benefits from the same cache, and provider implementations stay
     cache-unaware.  Storage is the ``search_cache`` table of a shared
-    :class:`app.cache.sqlite_cache.SqliteCache` instance.
+    :class:`app.cache.contract.CacheBackend` instance.
     """
 
     def __init__(
         self,
-        store: SqliteCache,
+        store: CacheBackend,
         router: SearchRouter,
         config: SearchCacheConfig | None = None,
         metrics: MetricsCollector | None = None,

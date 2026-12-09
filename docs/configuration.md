@@ -20,6 +20,7 @@ overrides can further specialize scrape behavior.
 | `SCRAPER_API_KEYS` | Comma-separated global API keys. |
 | `SCRAPER_SERVER_HOST` | Bind address. |
 | `SCRAPER_SERVER_PORT` | HTTP port. |
+| `SCRAPER_CACHE_BACKEND` | Cache backend (`sqlite` only for now; unknown values fail at startup). |
 | `SCRAPER_CACHE_SQLITE_PATH` | SQLite cache path. |
 | `SCRAPER_CACHE_DEFAULT_TTL_SECONDS` | Default cache TTL. |
 | `SCRAPER_SCRAPER_MAX_CONCURRENCY` | Server-side scrape concurrency cap. |
@@ -71,6 +72,20 @@ proxy:
   allow_request_override: false
   block_private_proxy_hosts: true
 ```
+
+## Cache Backends
+
+```yaml
+cache:
+  backend: sqlite    # 'memory' and 'redis' land in follow-up tickets
+```
+
+The backend is selected by the factory (`app/cache/factory.py`); everything
+above the cache layer depends only on the `CacheBackend` contract
+(`app/cache/contract.py`, see [ADR 0002](adr/0002-cache-backends.md)).
+An unknown value fails fast at startup with an error that names the env var.
+
+Environment override: `SCRAPER_CACHE_BACKEND`.
 
 ## Cache Maintenance
 
