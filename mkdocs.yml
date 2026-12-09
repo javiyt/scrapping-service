@@ -27,7 +27,10 @@ nav:
   - Plugins: plugins.md
   - Plugin Authoring: plugins-authoring.md
   - MCP Adapter: mcp.md
-  - Architecture Decision Records: adr/0001-plugin-model.md
+  - Architecture Decision Records:
+      - Overview: adr/README.md
+      - "0001: Plugin Model": adr/0001-plugin-model.md
+      - "0002: Cache Backends": adr/0002-cache-backends.md
   - API Reference: api.md
   - Development: development.md
   - Deployment: deployment.md
