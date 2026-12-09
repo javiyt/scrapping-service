@@ -123,6 +123,7 @@ from app.search.providers.camofox.config import NAME, CamofoxSearchConfig
 from app.search.providers.camofox.mapping import (
     SOURCE_TO_MACRO,
     VERTICAL_TO_MACRO,
+    duckduckgo_search_url,
     normalize_source_name,
 )
 
@@ -138,6 +139,14 @@ _MACRO_RESULT_HOSTS: dict[str, tuple[str, ...]] = {
     "@google_search": (),
     "@reddit_search": ("reddit.com",),
     "@youtube_search": ("youtube.com", "youtu.be"),
+}
+
+# Direct (non-macro) web engine → host of the engine's own page.  Direct
+# engine results live on arbitrary hosts; links *on the engine's host* are
+# navigation chrome (privacy policy, settings, ad redirects) and are
+# excluded from the result candidates.
+_ENGINE_CHROME_HOSTS: dict[str, tuple[str, ...]] = {
+    "duckduckgo": ("duckduckgo.com",),
 }
 
 # How far past a result link node the snapshot may be scanned for its
@@ -191,25 +200,75 @@ class _SnapshotLink(BaseModel):
     url: str | None = None
 
 
-# ``- link "Title" [ref=e123, url=https://...]`` — accessibility-tree link
-# nodes with an optional quoted title and a ``ref=...`` (plus optional
-# ``url=...``) in the trailing brackets.
+class _SearchNavigation(BaseModel):
+    """The single navigation a search run performs (macro or direct URL).
+
+    Exactly one of ``macro`` / ``url`` is set: a Camofox search macro, or
+    a direct engine URL (configured direct web engine).  ``result_hosts``
+    carries the engine chrome filter for the page that will be parsed.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    macro: str | None = None
+    url: str | None = None
+    engine: str | None = None
+    source_name: str | None = None
+    vertical: Vertical = Vertical.WEB
+    result_hosts: tuple[str, ...] = ()
+    chrome_hosts: tuple[str, ...] = ()
+
+
+# ``- link "Title" [ref=e123, url=https://...]`` (inline ref/url form) and
+# ``- link "Title" [e123]:`` (bare-ref form, URL on a ``- /url: ...`` child
+# line) — both are accessibility-tree link nodes emitted by Camofox builds.
 _SNAPSHOT_LINK_PATTERN = re.compile(
-    r'link(?P<text> "[^"]*")?\s*\[\s*ref=(?P<ref>e\d+)(?:,\s*url=(?P<url>\S+))?\s*\]'
+    r'link(?P<text> "[^"]*")?\s*\[\s*(?:ref=)?(?P<ref>e\d+)(?:,\s*url=(?P<url>\S+))?\s*\]'
 )
-_SNAPSHOT_REF_PATTERN = re.compile(r"\[ref=(?P<ref>e\d+)(?:,\s*url=\S+)?\]")
+_SNAPSHOT_REF_PATTERN = re.compile(r"\[(?:ref=)?(?P<ref>e\d+)(?:,\s*url=\S+)?\]")
+# Child line carrying a link's destination in the bare-ref form:
+# ``  - /url: https://...`` (one indent level deeper than its parent link).
+_SNAPSHOT_URL_CHILD_PATTERN = re.compile(r"^-\s+/url:\s*(?P<url>\S+)")
+
+
+def _child_url(lines: list[str], index: int, line: str) -> str:
+    """Find the ``- /url:`` child of a bare-ref link node (deterministic).
+
+    Scans the lines indented deeper than ``line`` until the next line at
+    the same or shallower indent (the next sibling node); the first ``/url:``
+    child wins.  Non-URL children (text, other nodes) are skipped, and a
+    missing child yields ``""``.
+    """
+    indent = len(line) - len(line.lstrip())
+    for follow in lines[index + 1 :]:
+        if not follow.strip():
+            continue
+        if len(follow) - len(follow.lstrip()) <= indent:
+            break
+        child = _SNAPSHOT_URL_CHILD_PATTERN.match(follow.strip())
+        if child is not None:
+            url = child.group("url").strip()
+            return url if url.startswith(("http://", "https://")) else ""
+    return ""
 
 
 def _parse_snapshot_links(snapshot_text: str) -> list[_SnapshotLink]:
     """Parse links from an accessibility-tree snapshot (deterministic).
 
-    Returns the links in document order, each carrying its ref, its quoted
-    text (when any) and its ``url=`` attribute (when any).  Text that is
-    only a host or a single ``/`` path is not a title — it is stripped so
-    callers must fall back to the page-link text.
+    Handles both Camofox snapshot forms: the inline form
+    ``link "Title" [ref=e123, url=https://...]`` and the bare-ref form
+    ``link "Title" [e123]:`` whose destination lives on a deeper-indented
+    ``- /url: https://...`` child line.  Returns the links in document
+    order, each carrying its ref, its quoted text (when any) and its URL
+    (when any).  Text that is only a host or a single ``/`` path is not a
+    title — it is stripped so callers must fall back to the page-link text.
     """
     links: list[_SnapshotLink] = []
-    for match in _SNAPSHOT_LINK_PATTERN.finditer(snapshot_text):
+    lines = snapshot_text.splitlines()
+    for index, line in enumerate(lines):
+        match = _SNAPSHOT_LINK_PATTERN.search(line)
+        if match is None:
+            continue
         text = (match.group("text") or "").strip()
         if text.startswith('"') and text.endswith('"'):
             text = text[1:-1].strip()
@@ -218,6 +277,8 @@ def _parse_snapshot_links(snapshot_text: str) -> list[_SnapshotLink]:
         if len(text) <= 3 and ("/" in text or "." in text):
             text = ""
         url = (match.group("url") or "").strip()
+        if not url:
+            url = _child_url(lines, index, line)
         if not url.startswith(("http://", "https://")):
             url = ""
         links.append(_SnapshotLink(ref=match.group("ref"), text=text or None, url=url or None))
@@ -282,6 +343,8 @@ def _extract_snippet_text(window: str) -> str | None:
             continue
         if line.startswith("- link"):
             continue
+        if _SNAPSHOT_URL_CHILD_PATTERN.match(line):
+            continue
         if re.fullmatch(r"(https?://\S+|/\S*|\d+(?:\.\d+)?\w*)", line):
             continue
         if re.fullmatch(r"\d+\s+(minutes?|hours?|days?|weeks?|months?|years?)\s+ago", line, re.I):
@@ -344,6 +407,7 @@ class CamofoxSearchProvider:
         elapsed = time.monotonic() - self._last_health_at if health is not None else None
         return {
             "base_url_configured": self._client_config.base_url is not None,
+            "web_engine": self._config.engine,
             "last_health": (
                 {
                     "available": health.available,
@@ -401,10 +465,10 @@ class CamofoxSearchProvider:
 
     # ------------------------------------------------------------------ search
     async def search(self, request: SearchQuery) -> SearchResponse:
-        """Execute ``request`` through the resolved Camofox search macro."""
+        """Execute ``request`` through the resolved Camofox navigation."""
         start = time.monotonic()
 
-        macro, source_name, vertical = self._resolve_macro(request)
+        nav = self._resolve_navigation(request)
 
         degraded: list[str] = []
         warnings: list[str] = []
@@ -415,17 +479,18 @@ class CamofoxSearchProvider:
         tab: CamofoxTab | None = None
         try:
             tab = await session.create_tab()
-            navigate = await session.navigate(tab, macro=macro, query=request.query)
+            if nav.url is not None:
+                navigate = await session.navigate(tab, url=nav.url)
+            else:
+                navigate = await session.navigate(tab, macro=nav.macro, query=request.query)
             if not navigate.ok:
                 raise CamofoxNavigationError(
-                    "Camofox search macro navigation reported failure",
-                    details={"macro": macro},
+                    "Camofox search navigation reported failure",
+                    details={"macro": nav.macro, "engine": nav.engine},
                 )
             links = await session.get_links(tab, limit=100)
             snapshot = await session.snapshot(tab)
-            results = self._normalize_results(
-                request, macro, source_name, vertical, links, snapshot
-            )
+            results = self._normalize_results(request, nav, links, snapshot)
         except CamofoxError as exc:
             raise _map_camofox_error(exc) from exc
         finally:
@@ -443,7 +508,7 @@ class CamofoxSearchProvider:
         elapsed_ms = int((time.monotonic() - start) * 1000)
         return SearchResponse(
             query=request.query,
-            verticals=[vertical],
+            verticals=[nav.vertical],
             results=results,
             metadata=SearchMetadata(
                 provider=self.name,
@@ -495,6 +560,35 @@ class CamofoxSearchProvider:
                 return macro, source, vertical
         return SOURCE_TO_MACRO["google"], None, Vertical.WEB
 
+    def _resolve_navigation(self, request: SearchQuery) -> _SearchNavigation:
+        """Resolve the navigation (and its chrome filter) for a request.
+
+        Web searches (no explicit ``sources``) run through the configured
+        direct engine when it has a direct-URL implementation (see
+        :attr:`CamofoxSearchConfig.engine`); everything else — explicit
+        sources, non-web verticals, the ``google`` engine — keeps the
+        macro navigation resolved by :meth:`_resolve_macro`.
+        """
+        macro, source_name, vertical = self._resolve_macro(request)
+        if (
+            not request.sources
+            and macro == SOURCE_TO_MACRO["google"]
+            and vertical == Vertical.WEB
+            and self._config.engine in _ENGINE_CHROME_HOSTS
+        ):
+            return _SearchNavigation(
+                url=duckduckgo_search_url(request.query),
+                engine=self._config.engine,
+                vertical=vertical,
+                chrome_hosts=_ENGINE_CHROME_HOSTS[self._config.engine],
+            )
+        return _SearchNavigation(
+            macro=macro,
+            source_name=source_name,
+            vertical=vertical,
+            result_hosts=_MACRO_RESULT_HOSTS.get(macro, ()),
+        )
+
     def _note_degraded(
         self, request: SearchQuery, degraded: list[str], warnings: list[str]
     ) -> None:
@@ -537,22 +631,22 @@ class CamofoxSearchProvider:
     def _normalize_results(
         self,
         request: SearchQuery,
-        macro: str,
-        source_name: str | None,
-        vertical: Vertical,
+        nav: _SearchNavigation,
         links: CamofoxLinks,
         snapshot: CamofoxSnapshot,
     ) -> list[SearchResult]:
         """Deterministically build normalized results from links + snapshot.
 
-        Result candidates are the page links whose host matches the engine
-        for the macro used (engine chrome is filtered out).  Titles and
-        snippets come from the snapshot text of the same nodes; the page
+        Result candidates are the page links whose host passes the
+        navigation's chrome filter (engine chrome is filtered out).  Titles
+        and snippets come from the snapshot text of the same nodes; the page
         link's own text is the fallback title.  Entries with no usable URL
         are dropped; an engine page that yields nothing is *not* an error —
         it is an empty result set (the navigation succeeded).
         """
-        hosts = _MACRO_RESULT_HOSTS.get(macro, ())
+        hosts = nav.result_hosts
+        source_name = nav.source_name
+        vertical = nav.vertical
         snapshot_links = (
             [link for link in _parse_snapshot_links(snapshot.snapshot) if link.url]
             if snapshot.snapshot
@@ -568,9 +662,12 @@ class CamofoxSearchProvider:
         seen_urls: set[str] = set()
         for link in links.links:
             host = _host_of(link.url)
-            # An empty host tuple means "no filtering" (Google web results
+            # An empty host tuple means "no inclusion filtering" (web results
             # live on arbitrary result hosts); otherwise the host must match.
+            # The direct-engine chrome filter excludes the engine's own hosts.
             if host is None or not _host_matches(host, hosts):
+                continue
+            if nav.chrome_hosts and _host_matches(host, nav.chrome_hosts):
                 continue
             if link.url in seen_urls:
                 continue

@@ -8,6 +8,7 @@ provider's *resource cleanup* behaviour can be asserted directly.
 
 import asyncio
 import uuid
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -320,6 +321,49 @@ def youtube_page() -> dict[str, Any]:
     )
 
 
+# A DuckDuckGo results page in the server's *bare-ref* snapshot format
+# (link nodes `[eN]:` with the destination on a `- /url:` child line),
+# plus the extracted page links (including engine chrome to be excluded).
+DUCKDUCKGO_SNAPSHOT = """
+- heading "Miami Dolphins roster 2026 at DuckDuckGo"
+- link "Miami Dolphins 2026 Player Roster | NFL.com" [e9]:
+  - /url: https://www.nfl.com/teams/miami-dolphins/roster
+  Roster, depth chart and stat leaders for the 2026 Miami Dolphins season.
+- link "2026 Miami Dolphins Roster & Players | Pro-Football-Reference.com" [e10]:
+  - /url: https://www.pro-football-reference.com/teams/mia/2026_roster.htm
+- link "Privacy Policy" [e11]:
+  - /url: https://duckduckgo.com/privacy
+"""
+
+DUCKDUCKGO_LINKS = [
+    CamofoxLink(
+        url="https://www.nfl.com/teams/miami-dolphins/roster",
+        text="NFL.com › teams › miami-dolphins › roster",
+    ),
+    CamofoxLink(
+        url="https://www.pro-football-reference.com/teams/mia/2026_roster.htm",
+        text="Miami Dolphins 2026 Roster & Players | Pro-Football-Ref",
+    ),
+    CamofoxLink(url="https://duckduckgo.com/y.js?ad_domain=ads.example", text="sponsored"),
+    CamofoxLink(url="https://duckduckgo.com/privacy", text="Privacy Policy"),
+]
+
+
+def duckduckgo_page() -> dict[str, Any]:
+    return dict(
+        navigate=CamofoxNavigateResult(
+            ok=True, url="https://duckduckgo.com/?q=Miami+Dolphins", title="DuckDuckGo"
+        ),
+        links=CamofoxLinks(links=DUCKDUCKGO_LINKS, total=len(DUCKDUCKGO_LINKS), limit=100),
+        snapshot=CamofoxSnapshot(
+            url="https://duckduckgo.com/?q=Miami+Dolphins",
+            snapshot=DUCKDUCKGO_SNAPSHOT,
+            refs_count=3,
+            total_chars=len(DUCKDUCKGO_SNAPSHOT),
+        ),
+    )
+
+
 # ================================================================== tests
 class TestProviderContract:
     def test_satisfies_structural_contract(self):
@@ -527,7 +571,9 @@ class TestVerticalMapping:
         )
         response = await provider.search(request)
         session = client.sessions[0]
-        assert session.last_navigate["macro"] == "@google_search"
+        # The default direct web engine navigates straight to DuckDuckGo.
+        assert session.last_navigate["macro"] is None
+        assert session.last_navigate["url"] == "https://duckduckgo.com/?q=q"
         degraded = response.metadata.degraded_capabilities
         assert "vertical:news" in degraded
         assert "vertical:maps" in degraded
@@ -539,7 +585,10 @@ class TestVerticalMapping:
             query="Miami Dolphins highlights", verticals=[Vertical.WEB, Vertical.VIDEOS]
         )
         response = await provider.search(request)
-        assert client.sessions[0].last_navigate["macro"] == "@google_search"
+        nav = client.sessions[0].last_navigate
+        # web is the first mapped vertical → the direct DuckDuckGo engine.
+        assert nav["macro"] is None
+        assert nav["url"] == "https://duckduckgo.com/?q=Miami+Dolphins+highlights"
         assert response.verticals == [Vertical.WEB]
         assert all(result.vertical == Vertical.WEB for result in response.results)
 
@@ -936,3 +985,120 @@ class TestSnapshotParsing:
         assert _host_of("not-a-url") is None
         assert _host_of("ftp://x.example/") is None
         assert _host_of("https://host:8080/path") == "host"
+
+    def test_parses_bare_ref_links_with_url_children(self):
+        """The server's real snapshot form: `[eN]:` + `- /url: ...` child."""
+        links = {link.ref: link for link in _parse_snapshot_links(DUCKDUCKGO_SNAPSHOT)}
+        assert links["e9"].text == "Miami Dolphins 2026 Player Roster | NFL.com"
+        assert links["e9"].url == "https://www.nfl.com/teams/miami-dolphins/roster"
+        assert (
+            links["e10"].url == "https://www.pro-football-reference.com/teams/mia/2026_roster.htm"
+        )
+        assert links["e11"].url == "https://duckduckgo.com/privacy"
+
+    def test_url_child_does_not_cross_to_next_sibling(self):
+        text = '- link "One" [e1]:\n- link "Two" [e2]:\n  - /url: https://b.example/two\n'
+        links = {link.ref: link for link in _parse_snapshot_links(text)}
+        assert links["e1"].url is None
+        assert links["e2"].url == "https://b.example/two"
+
+    def test_non_url_children_are_not_urls(self):
+        text = '- link "One" [e1]:\n  Some prose, not a URL child.\n'
+        links = _parse_snapshot_links(text)
+        assert links[0].url is None
+
+    def test_snippets_skip_url_children(self):
+        text = (
+            '- link "One" [e1]:\n  - /url: https://a.example/one\n'
+            "  The real snippet sentence lives here.\n"
+        )
+        snippets = _collect_snippets(text, ["e1"])
+        assert snippets == {"e1": "The real snippet sentence lives here."}
+
+
+class TestDirectWebEngine:
+    """The configurable direct web engine (duckduckgo | google)."""
+
+    async def test_default_engine_navigates_directly_to_duckduckgo(self):
+        client = FakeCamofoxClient(**duckduckgo_page())
+        provider = make_provider(client)
+        response = await provider.search(SearchQuery(query="Miami Dolphins", provider="camofox"))
+        nav = client.sessions[0].last_navigate
+        assert nav["url"] == "https://duckduckgo.com/?q=Miami+Dolphins"
+        assert nav["macro"] is None
+        assert [result.url for result in response.results] == [
+            "https://www.nfl.com/teams/miami-dolphins/roster",
+            "https://www.pro-football-reference.com/teams/mia/2026_roster.htm",
+        ]
+
+    async def test_duckduckgo_chrome_links_are_excluded(self):
+        client = FakeCamofoxClient(**duckduckgo_page())
+        provider = make_provider(client)
+        response = await provider.search(SearchQuery(query="Miami Dolphins", provider="camofox"))
+        hosts = {_host_of(result.url) for result in response.results}
+        assert "duckduckgo.com" not in hosts
+
+    async def test_bare_ref_snapshot_titles_and_snippets_are_used(self):
+        client = FakeCamofoxClient(**duckduckgo_page())
+        provider = make_provider(client)
+        response = await provider.search(SearchQuery(query="Miami Dolphins", provider="camofox"))
+        first, second = response.results
+        # The snapshot title wins over the page-link (cite) text.
+        assert first.title == "Miami Dolphins 2026 Player Roster | NFL.com"
+        assert first.snippet == (
+            "Roster, depth chart and stat leaders for the 2026 Miami Dolphins season."
+        )
+        assert second.title == ("2026 Miami Dolphins Roster & Players | Pro-Football-Reference.com")
+        assert second.snippet is None
+
+    async def test_google_engine_uses_the_macro(self):
+        client = _default_client()
+        provider = make_provider(client, engine="google")
+        response = await provider.search(SearchQuery(query="Miami Dolphins", provider="camofox"))
+        nav = client.sessions[0].last_navigate
+        assert nav["macro"] == "@google_search"
+        assert nav["url"] is None
+        assert response.results  # the macro page normalizes as before
+
+    async def test_explicit_sources_ignore_the_direct_engine(self):
+        client = FakeCamofoxClient(**reddit_page())
+        provider = make_provider(client)  # default duckduckgo engine
+        await provider.search(SearchQuery(query="q", sources=["reddit"], provider="camofox"))
+        assert client.sessions[0].last_navigate["macro"] == "@reddit_search"
+
+    async def test_web_vertical_uses_the_direct_engine(self):
+        client = FakeCamofoxClient(**duckduckgo_page())
+        provider = make_provider(client)
+        await provider.search(SearchQuery(query="q", verticals=[Vertical.WEB], provider="camofox"))
+        assert client.sessions[0].last_navigate["url"] == "https://duckduckgo.com/?q=q"
+
+    async def test_diagnostics_reports_the_web_engine(self):
+        assert make_provider().diagnostics()["web_engine"] == "duckduckgo"
+        assert make_provider(engine="google").diagnostics()["web_engine"] == "google"
+
+
+class TestEngineConfig:
+    """``search.providers.camofox.engine`` parsing (env > YAML > default)."""
+
+    def test_engine_defaults_to_duckduckgo(self):
+        assert CamofoxSearchConfig().engine == "duckduckgo"
+
+    def test_engine_from_yaml_block(self):
+        settings = SimpleNamespace(
+            raw_yaml_search={"providers": {"camofox": {"engine": "google", "max_results": 5}}}
+        )
+        config = CamofoxSearchConfig.from_settings(settings)  # type: ignore[arg-type]
+        assert config.engine == "google"
+        assert config.max_results == 5
+
+    def test_engine_env_overrides_yaml(self, monkeypatch):
+        monkeypatch.setenv("SCRAPER_SEARCH_CAMOFOX_ENGINE", "google")
+        settings = SimpleNamespace(
+            raw_yaml_search={"providers": {"camofox": {"engine": "duckduckgo"}}}
+        )
+        config = CamofoxSearchConfig.from_settings(settings)  # type: ignore[arg-type]
+        assert config.engine == "google"
+
+    def test_invalid_engine_is_rejected(self):
+        with pytest.raises(ValueError):
+            CamofoxSearchConfig(engine="bing")  # type: ignore[arg-type]

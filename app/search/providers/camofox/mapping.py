@@ -9,6 +9,8 @@ responses.
 
 from __future__ import annotations
 
+from urllib.parse import quote_plus
+
 from app.search.models import Vertical
 
 #: Generic ``sources`` value → Camofox search macro.
@@ -37,6 +39,16 @@ VERTICAL_TO_MACRO: dict[Vertical, str] = {
     Vertical.SOCIAL: SOURCE_TO_MACRO["reddit"],
     Vertical.VIDEOS: SOURCE_TO_MACRO["youtube"],
 }
+
+
+def duckduckgo_search_url(query: str) -> str:
+    """Build the direct DuckDuckGo web-search URL for ``query``.
+
+    DuckDuckGo serves plain results pages (real result hrefs, no redirect
+    wrapper, no consent interstitial), so the provider navigates there
+    directly instead of through a Camofox macro.
+    """
+    return f"https://duckduckgo.com/?q={quote_plus(query)}"
 
 
 def normalize_source_name(source: str) -> str:

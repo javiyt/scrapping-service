@@ -252,14 +252,22 @@ search:
       default_language: null           # e.g. en or en-US (used when a request has none)
       config_cache_ttl_seconds: 3600   # 0 = re-discover on every use
     camofox:
-      # Camofox search (Google / Reddit / YouTube through the Camofox search
-      # macros: web→google, social→reddit, videos→youtube; sources map 1:1).
-      # Requires the top-level `camofox` section (the shared REST client)
-      # to be enabled as well — base_url and keys live there, not here.
+      # Camofox search (DuckDuckGo / Google web search plus Reddit / YouTube
+      # through the Camofox search macros: social→reddit, videos→youtube;
+      # sources map 1:1).  Requires the top-level `camofox` section (the
+      # shared REST client) to be enabled as well — base_url and keys live
+      # there, not here.
       # Environment variable overrides: SCRAPER_SEARCH_CAMOFOX_ENABLED,
-      # SCRAPER_SEARCH_CAMOFOX_MAX_RESULTS
+      # SCRAPER_SEARCH_CAMOFOX_MAX_RESULTS, SCRAPER_SEARCH_CAMOFOX_ENGINE
       enabled: false
       max_results: null               # optional documented result cap (1-100)
+      # Direct engine for web searches: duckduckgo (default — navigates
+      # straight to a DuckDuckGo results page: plain result links, no
+      # redirect wrapper, no consent wall) or google (the @google_search
+      # macro; Google wraps results in opaque google.com/goto redirects and
+      # shows consent interstitials from many networks).  Explicit `sources`
+      # and non-web verticals always use the search macros.
+      engine: duckduckgo
     4get:
       # 4get metasearch (privacy-oriented frontend that scrapes DuckDuckGo,
       # Brave, Google, Yandex, Marginalia, ...). Disabled by default: 4get's

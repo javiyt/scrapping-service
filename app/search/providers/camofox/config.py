@@ -8,6 +8,7 @@ file, in the provider block (following the SearXNG convention)::
         camofox:
           enabled: true
           max_results: 20
+          engine: duckduckgo   # direct web-search engine: duckduckgo | google
 
 Connection settings (``base_url``, keys, timeout, session prefix) live in
 the top-level ``camofox`` section — they belong to the shared
@@ -31,7 +32,7 @@ values additionally support ``${VAR}`` expansion (handled by
 from __future__ import annotations
 
 import os
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -48,7 +49,11 @@ ENV_PREFIX = "SCRAPER_SEARCH_CAMOFOX_"
 _CONFIG_KEYS = (
     "enabled",
     "max_results",
+    "engine",
 )
+
+#: Accepted values for the direct web-search engine.
+WebEngine = Literal["duckduckgo", "google"]
 
 
 class CamofoxSearchConfig(BaseModel):
@@ -72,6 +77,21 @@ class CamofoxSearchConfig(BaseModel):
             "request asking for more results is degraded (``limit``) and "
             "truncated to this cap. ``None`` = no documented cap (the "
             "browser page simply yields whatever it yields)."
+        ),
+    )
+
+    engine: WebEngine = Field(
+        default="duckduckgo",
+        description=(
+            "Direct engine used for default (web) searches. "
+            "``duckduckgo`` navigates the browser straight to a DuckDuckGo "
+            "results page (plain result links, no redirect wrapper, no "
+            "consent wall). ``google`` uses the Camofox ``@google_search`` "
+            "macro instead — note Google wraps results in opaque "
+            "``google.com/goto`` redirects and shows a consent interstitial "
+            "from many networks, so DuckDuckGo is the reliable default. "
+            "Explicit ``sources``/non-web verticals always use the engine's "
+            "macro and are unaffected by this setting."
         ),
     )
 
