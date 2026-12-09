@@ -17,8 +17,8 @@ from app.api.browser_routes import browser_router, get_agent_browser_service  # 
 from app.api.dependencies import get_settings
 from app.api.routes import health_router, plugins_router, router
 from app.auth.resolver import init_profile_resolver
+from app.cache.factory import create_cache
 from app.cache.maintenance import CacheMaintenanceService
-from app.cache.sqlite_cache import SqliteCache
 from app.camofox import build_camofox_client
 from app.core.errors import ScraperError
 from app.core.logging import setup_logging
@@ -62,12 +62,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # Initialise the ProfileResolver from settings.
     init_profile_resolver(settings)
 
-    # Eagerly open cache at startup (shared singleton).
-    _cache = SqliteCache(
-        db_path=settings.cache_sqlite_path,
-        max_size_mb=settings.cache_max_html_size_mb,
-    )
-    _cache.open()
+    # Eagerly open the cache backend at startup (shared singleton).
+    _cache = create_cache(settings)
     # Store on app.state so dependencies can reach it.
     app.state.cache = _cache
     app.state.settings = settings

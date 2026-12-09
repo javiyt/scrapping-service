@@ -8,8 +8,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from app.cache.contract import CacheBackend
 from app.cache.models import CacheEntry
-from app.cache.sqlite_cache import SqliteCache
 from app.camofox.client import CamofoxClient
 from app.core.config import Settings
 from app.core.errors import (
@@ -83,7 +83,7 @@ class ScraperService:
     def __init__(
         self,
         settings: Settings,
-        cache: SqliteCache,
+        cache: CacheBackend,
         browser_fetcher_pool: BrowserFetcherPool | None = None,
         camofox_client: CamofoxClient | None = None,
     ) -> None:

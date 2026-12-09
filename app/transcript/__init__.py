@@ -18,7 +18,7 @@ Public contract:
 Transcript-specific errors live in :mod:`app.core.errors`.
 """
 
-from app.cache.sqlite_cache import SqliteCache
+from app.cache.contract import CacheBackend
 from app.core.config import Settings
 from app.metrics.prometheus import MetricsCollector
 from app.transcript.cache import (
@@ -73,7 +73,7 @@ __all__ = [
 def build_transcript_cache(
     settings: Settings,
     router: TranscriptRouter,
-    store: SqliteCache,
+    store: CacheBackend,
     metrics: MetricsCollector | None = None,
 ) -> TranscriptCache:
     """Build the provider-agnostic transcript result cache from settings.

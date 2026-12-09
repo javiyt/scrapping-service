@@ -7,7 +7,7 @@ Started on FastAPI startup when ``cache.cleanup_enabled`` is ``True``.
 import asyncio
 import logging
 
-from app.cache.sqlite_cache import SqliteCache
+from app.cache.contract import CacheBackend
 from app.core.config import Settings
 from app.metrics.prometheus import MetricsCollector, get_metrics
 
@@ -27,7 +27,7 @@ class CacheMaintenanceService:
 
     def __init__(
         self,
-        cache: SqliteCache,
+        cache: CacheBackend,
         settings: Settings,
     ) -> None:
         self._cache = cache

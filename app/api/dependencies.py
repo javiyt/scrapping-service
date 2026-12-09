@@ -8,8 +8,9 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
 from app.auth.models import AuthContext
 from app.auth.resolver import ProfileResolver, get_profile_resolver
+from app.cache.contract import CacheBackend
 from app.cache.crawl_store import CrawlStore
-from app.cache.sqlite_cache import SqliteCache
+from app.cache.factory import create_cache
 from app.core.config import Settings
 from app.jobs.service import JobService
 from app.metrics.prometheus import get_metrics
@@ -35,17 +36,12 @@ def get_settings() -> Settings:
     return _settings
 
 
-def _get_cache(request: Request) -> SqliteCache:
+def _get_cache(request: Request) -> CacheBackend:
     """Return the cache instance stored on app.state by the lifespan."""
-    cache: SqliteCache | None = getattr(request.app.state, "cache", None)
+    cache: CacheBackend | None = getattr(request.app.state, "cache", None)
     if cache is None:
         # Fallback: create on demand (shouldn't happen if lifespan runs).
-        settings = get_settings()
-        cache = SqliteCache(
-            db_path=settings.cache_sqlite_path,
-            max_size_mb=settings.cache_max_html_size_mb,
-        )
-        cache.open()
+        cache = create_cache(get_settings())
         request.app.state.cache = cache
     return cache
 
@@ -61,8 +57,8 @@ def get_profile_resolver_dep() -> ProfileResolver:
 # ------------------------------------------------------------------- cache
 
 
-async def get_cache(request: Request) -> AsyncGenerator[SqliteCache, None]:
-    """Yield the SQLite cache singleton."""
+async def get_cache(request: Request) -> AsyncGenerator[CacheBackend, None]:
+    """Yield the cache backend singleton."""
     cache = _get_cache(request)
     yield cache
 
@@ -173,7 +169,7 @@ def _get_browser_fetcher_pool(request: Request) -> BrowserFetcherPool:
 
 def _get_scraper(
     request: Request,
-    cache: SqliteCache,
+    cache: CacheBackend,
     effective_settings: Settings,
 ) -> ScraperService:
     """Return a per-request :class:`ScraperService`, or the mock on
@@ -192,7 +188,7 @@ def _get_scraper(
 
 async def get_scraper(
     request: Request,
-    cache: SqliteCache = Depends(get_cache),
+    cache: CacheBackend = Depends(get_cache),
     effective_settings: Settings = Depends(get_effective_settings),
 ) -> AsyncGenerator[ScraperService, None]:
     """Yield a per-request scraper built with profile-aware settings."""

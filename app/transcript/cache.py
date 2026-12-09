@@ -92,7 +92,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic import ValidationError as PydanticValidationError
 
-from app.cache.sqlite_cache import SqliteCache
+from app.cache.contract import CacheBackend
 from app.core.config import Settings
 from app.core.errors import (
     NoTranscriptProviderAvailableError,
@@ -263,12 +263,12 @@ class TranscriptCache:
     Wraps a :class:`app.transcript.router.TranscriptRouter`: every registered
     provider benefits from the same cache, and provider implementations stay
     cache-unaware.  Storage is the ``transcript_cache`` table of a shared
-    :class:`app.cache.sqlite_cache.SqliteCache` instance.
+    :class:`app.cache.contract.CacheBackend` instance.
     """
 
     def __init__(
         self,
-        store: SqliteCache,
+        store: CacheBackend,
         router: TranscriptRouter,
         config: TranscriptCacheConfig | None = None,
         metrics: MetricsCollector | None = None,

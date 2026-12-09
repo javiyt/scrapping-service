@@ -24,9 +24,9 @@ from app.api.dependencies import (
     verify_api_key,
 )
 from app.auth.models import AuthContext
+from app.cache.contract import CacheBackend
 from app.cache.crawl_store import CrawlStore
 from app.cache.models import CacheCleanupResult, CacheVacuumResult
-from app.cache.sqlite_cache import SqliteCache
 from app.core.config import Settings
 from app.core.errors import ScraperError
 from app.jobs.models import Job, JobListResponse, JobResponse
@@ -321,7 +321,7 @@ async def deep_health(request: Request):
     else:
         checks["config"] = "ok"
 
-    cache: SqliteCache | None = getattr(request.app.state, "cache", None)
+    cache: CacheBackend | None = getattr(request.app.state, "cache", None)
     if cache is None:
         checks["cache"] = "unavailable"
         ok = False
@@ -388,7 +388,7 @@ async def deep_health(request: Request):
 @router.get("/ready", response_model=ReadinessResponse, tags=["Health"])
 async def readiness(
     settings: Settings = Depends(get_settings),
-    cache: SqliteCache = Depends(get_cache),
+    cache: CacheBackend = Depends(get_cache),
 ):
     """Readiness probe — verifies config, cache, and scraper are all initialised."""
     checks: dict[str, str] = {}
@@ -871,7 +871,7 @@ async def scrape_batch(
 
 @router.get("/v1/cache/stats", response_model=CacheStats, tags=["Cache"])
 async def cache_stats(
-    cache: SqliteCache = Depends(get_cache),
+    cache: CacheBackend = Depends(get_cache),
 ):
     """Return cache statistics (entries, size, expired count, both tables)."""
     stats = cache.stats()
@@ -892,7 +892,7 @@ async def cache_stats(
 @router.delete("/v1/cache", tags=["Cache"])
 async def cache_delete(
     url: str = Query(..., description="URL to remove from cache"),
-    cache: SqliteCache = Depends(get_cache),
+    cache: CacheBackend = Depends(get_cache),
 ):
     """Remove one URL from the cache."""
     deleted = cache.delete_by_url(url)
@@ -916,7 +916,7 @@ async def cache_delete(
 @router.post("/v1/cache/purge", response_model=PurgeResponse, tags=["Cache"])
 async def cache_purge(
     domain: str | None = Query(default=None, description="Optional domain scope"),
-    cache: SqliteCache = Depends(get_cache),
+    cache: CacheBackend = Depends(get_cache),
 ):
     """Purge all (or domain-scoped) cache entries."""
     try:
@@ -936,7 +936,7 @@ async def cache_purge(
 @router.post("/v1/cache/cleanup", response_model=CacheCleanupResult, tags=["Cache"])
 async def cache_cleanup(
     request: CacheCleanupRequest | None = None,
-    cache: SqliteCache = Depends(get_cache),
+    cache: CacheBackend = Depends(get_cache),
     settings: Settings = Depends(get_settings),
     metrics_collector: MetricsCollector = Depends(get_metrics),
 ):
@@ -992,7 +992,7 @@ async def cache_cleanup(
 
 @router.post("/v1/cache/vacuum", response_model=CacheVacuumResult, tags=["Cache"])
 async def cache_vacuum(
-    cache: SqliteCache = Depends(get_cache),
+    cache: CacheBackend = Depends(get_cache),
     metrics_collector: MetricsCollector = Depends(get_metrics),
 ):
     """Run SQLite VACUUM to reclaim disk space.
@@ -1438,7 +1438,7 @@ async def cancel_job(
 async def create_crawl(
     request: CrawlRequest,
     jobs: JobService = Depends(get_job_service),
-    cache: SqliteCache = Depends(get_cache),
+    cache: CacheBackend = Depends(get_cache),
     crawl_store: CrawlStore = Depends(get_crawl_store),
     auth_context: AuthContext | None = Depends(get_auth_context),
     expose_profile: bool = Depends(get_expose_profile),
