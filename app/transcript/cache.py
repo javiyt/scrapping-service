@@ -272,11 +272,22 @@ class TranscriptCache:
         router: TranscriptRouter,
         config: TranscriptCacheConfig | None = None,
         metrics: MetricsCollector | None = None,
+        backend_label: str | None = None,
     ) -> None:
         self._store = store
         self._router = router
         self._config = config or TranscriptCacheConfig()
         self._metrics = metrics if metrics is not None else get_metrics()
+        # When set, cache hit/miss/stale counters carry a ``backend`` label
+        # so metrics reflect the active cache backend (ticket #168).
+        self._backend_label = backend_label
+
+    def _inc_cache_metric(self, name: str) -> None:
+        """Increment a cache result counter, labelled by backend when known."""
+        if self._backend_label:
+            self._metrics.inc(name, backend=self._backend_label)
+        else:
+            self._metrics.inc(name)
 
     # ---------------------------------------------------------------- access
     @property
@@ -316,7 +327,7 @@ class TranscriptCache:
         if not query.force_refresh:
             cached = self._get(cache_key)
             if cached is not None and not cached.is_expired:
-                self._metrics.inc("transcript_cache_hits_total")
+                self._inc_cache_metric("transcript_cache_hits_total")
                 logger.debug(
                     "Transcript cache hit for %s (key=%s…)", query.video_id, cache_key[:16]
                 )
@@ -340,7 +351,7 @@ class TranscriptCache:
                     query.video_id,
                     age,
                 )
-                self._metrics.inc("transcript_cache_stale_hits_total")
+                self._inc_cache_metric("transcript_cache_stale_hits_total")
                 self._stamp_served(
                     cached.response,
                     cached,
@@ -353,7 +364,7 @@ class TranscriptCache:
                 return cached.response
             raise
 
-        self._metrics.inc("transcript_cache_misses_total")
+        self._inc_cache_metric("transcript_cache_misses_total")
         self._put(cache_key, query, response)
         self._stamp_fresh(response)
         return response

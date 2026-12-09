@@ -64,6 +64,12 @@ components:
         service:
           type: string
           default: scraper-api
+        cache_backend:
+          type: string
+          default: sqlite
+          description: 'Configured cache backend name (sqlite|memory|redis). Configuration
+            only — the endpoint performs no I/O; live backend status is reported by
+            /health/deep and /ready.'
     ReadinessResponse:
       type: object
       properties:

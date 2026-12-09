@@ -11,6 +11,12 @@ class HealthResponse(BaseModel):
     status: str = Field(default="ok", pattern=r"^(ok|degraded|unavailable)$")
     version: str = "1.0.0"
     service: str = "scraper-api"
+    cache_backend: str = Field(
+        default="sqlite",
+        description="Configured cache backend name (sqlite|memory|redis). "
+        "Configuration only — the endpoint performs no I/O; live backend "
+        "status is reported by /health/deep and /ready.",
+    )
 
 
 class ReadinessResponse(BaseModel):

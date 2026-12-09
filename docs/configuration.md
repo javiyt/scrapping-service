@@ -89,6 +89,10 @@ An unknown value fails fast at startup with an error that names the env var.
 
 Environment override: `SCRAPER_CACHE_BACKEND`.
 
+The full guide — every `SCRAPER_CACHE_*` setting, how to choose a backend,
+migrating from SQLite, failure semantics, observability and admin-endpoint
+differences — lives in [Cache Backends](cache.md).
+
 ### Redis/Valkey backend
 
 ```yaml

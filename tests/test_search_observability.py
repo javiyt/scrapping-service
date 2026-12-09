@@ -74,6 +74,7 @@ def pipeline(tmp_path):
     app.state.settings = Settings(api_key=VALID_API_KEY)
     app.state.cache = MagicMock()
     app.state.cache.stats.return_value = {"total_entries": 0}
+    app.state.cache.health.return_value = {"backend": "sqlite", "status": "ok"}
 
     installed: list[SqliteCache] = []
 

@@ -71,6 +71,21 @@ Credentials: put the password in the URL (`redis://:secret@host:6379/0`) and
 source it from the environment (`SCRAPER_CACHE_REDIS_URL=${...}`); the URL is
 masked (credentials redacted) in logs and `health()` output.
 
+A ready-to-run compose example (service + Valkey/Redis with the recommended
+`maxmemory` + `allkeys-lru` settings, health checks, no persistence) lives in
+[`docs/examples/redis-cache/docker-compose.yml`](https://github.com/javiyt/scrapping-service/blob/main/docs/examples/redis-cache/docker-compose.yml):
+
+```bash
+cd docs/examples/redis-cache
+echo "SCRAPER_API_KEY=***" > .env   # or source your secret manager
+docker compose up -d
+curl -s localhost:8000/health          # {"status":"ok",...,"cache_backend":"redis"}
+```
+
+The full backend guide — configuration reference, failure semantics,
+observability and admin-endpoint differences — is in
+[Cache Backends](cache.md).
+
 ## MCP Adapter Image
 
 The Dockerfile has a companion `mcp` target that runs **only** the MCP

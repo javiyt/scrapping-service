@@ -19,6 +19,17 @@ from app.core.config import Settings
 SUPPORTED_CACHE_BACKENDS = ("sqlite", "redis", "memory")
 
 
+def cache_backend_label(settings: Settings) -> str:
+    """Return the normalised backend name used as the ``backend`` metric label.
+
+    The label is the operator-configured backend (``sqlite``/``redis``/
+    ``memory``) — a bounded set, safe for Prometheus labels.  Used by the
+    API layer and the search/transcript cache wrappers so cache metrics
+    reflect the active backend (ticket #168).
+    """
+    return (settings.cache_backend or "sqlite").strip().lower()
+
+
 class UnsupportedCacheBackendError(ValueError):
     """Raised when ``cache_backend`` names a backend that does not exist."""
 

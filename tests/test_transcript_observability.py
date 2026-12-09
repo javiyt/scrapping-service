@@ -89,6 +89,7 @@ def pipeline(tmp_path):
     app.state.settings = Settings(api_key=VALID_API_KEY)
     app.state.cache = MagicMock()
     app.state.cache.stats.return_value = {"total_entries": 0}
+    app.state.cache.health.return_value = {"backend": "sqlite", "status": "ok"}
     # The transcript stack now owns a fatal check in /health/deep (the search
     # stack does too); these transcript-focused tests install a bare search
     # subsystem so the report has everything to inspect.

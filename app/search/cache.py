@@ -278,11 +278,22 @@ class SearchCache:
         router: SearchRouter,
         config: SearchCacheConfig | None = None,
         metrics: MetricsCollector | None = None,
+        backend_label: str | None = None,
     ) -> None:
         self._store = store
         self._router = router
         self._config = config or SearchCacheConfig()
         self._metrics = metrics if metrics is not None else get_metrics()
+        # When set, cache hit/miss/stale counters carry a ``backend`` label
+        # so metrics reflect the active cache backend (ticket #168).
+        self._backend_label = backend_label
+
+    def _inc_cache_metric(self, name: str) -> None:
+        """Increment a cache result counter, labelled by backend when known."""
+        if self._backend_label:
+            self._metrics.inc(name, backend=self._backend_label)
+        else:
+            self._metrics.inc(name)
 
     # ---------------------------------------------------------------- access
     @property
@@ -321,7 +332,7 @@ class SearchCache:
         if not query.force_refresh:
             cached = self._get(cache_key)
             if cached is not None and not cached.is_expired:
-                self._metrics.inc("search_cache_hits_total")
+                self._inc_cache_metric("search_cache_hits_total")
                 logger.debug("Search cache hit for %r (key=%s…)", query.query, cache_key[:16])
                 self._stamp_served(cached.response, cached, start, stale=False)
                 return cached.response
@@ -343,7 +354,7 @@ class SearchCache:
                     query.query,
                     age,
                 )
-                self._metrics.inc("search_cache_stale_hits_total")
+                self._inc_cache_metric("search_cache_stale_hits_total")
                 self._stamp_served(
                     cached.response,
                     cached,
@@ -354,7 +365,7 @@ class SearchCache:
                 return cached.response
             raise
 
-        self._metrics.inc("search_cache_misses_total")
+        self._inc_cache_metric("search_cache_misses_total")
         self._put(cache_key, query, response)
         self._stamp_fresh(response)
         return response

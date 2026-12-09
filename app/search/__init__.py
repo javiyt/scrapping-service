@@ -16,6 +16,7 @@ Search-specific errors live in :mod:`app.core.errors`.
 """
 
 from app.cache.contract import CacheBackend
+from app.cache.factory import cache_backend_label
 from app.core.config import Settings
 from app.metrics.prometheus import MetricsCollector
 from app.search.cache import (
@@ -117,4 +118,5 @@ def build_search_cache(
         router=router,
         config=SearchCacheConfig.from_settings(settings),
         metrics=metrics,
+        backend_label=cache_backend_label(settings),
     )

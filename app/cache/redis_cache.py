@@ -166,11 +166,14 @@ class RedisCache:
         """``PING``-based health check.  Never raises."""
         url = redact_url(self._settings.cache_redis_url)
         if self._client is None:
+            get_metrics().set_gauge("cache_backend_up", 0, backend="redis")
             return {"backend": "redis", "status": "unavailable", "url": url}
         try:
             self._client.ping()
         except Exception as exc:
+            get_metrics().set_gauge("cache_backend_up", 0, backend="redis")
             return {"backend": "redis", "status": "error", "url": url, "detail": type(exc).__name__}
+        get_metrics().set_gauge("cache_backend_up", 1, backend="redis")
         return {"backend": "redis", "status": "ok", "url": url}
 
     # -------------------------------------------------------- failure guard
@@ -182,6 +185,7 @@ class RedisCache:
     def _record_failure(self, exc: BaseException) -> None:
         self._failures += 1
         get_metrics().inc("cache_backend_errors_total", backend="redis")
+        get_metrics().set_gauge("cache_backend_up", 0, backend="redis")
         if self._failures >= _BREAKER_THRESHOLD and not self._breaker_open:
             self._breaker_open_until = time.monotonic() + _BREAKER_COOLDOWN_SECONDS
             logger.warning(
@@ -207,12 +211,23 @@ class RedisCache:
             return default
         if self._client is None:
             return default
+        started = time.monotonic()
         try:
             result = fn()
         except (redis.RedisError, OSError) as exc:
             self._record_failure(exc)
             return default
         self._failures = 0
+        # Backend observability (ticket #168): connection-state gauge and
+        # operation latency.  Both labels are bounded ("redis"), never user
+        # input.  Latency is recorded in whole milliseconds.
+        metrics = get_metrics()
+        metrics.set_gauge("cache_backend_up", 1, backend="redis")
+        metrics.inc(
+            "cache_backend_duration_ms_sum",
+            value=max(int((time.monotonic() - started) * 1000), 0),
+            backend="redis",
+        )
         return result
 
     # ---------------------------------------------------------- key helpers
