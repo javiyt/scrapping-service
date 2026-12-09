@@ -296,7 +296,10 @@ The scraper service renders pages through a pluggable **browser backend**
 abstraction.  **Botasaurus** is the *primary* backend (the engine that has
 always been used).  **Camofox** is an *optional fallback* backend backed by
 the external [camofox-browser](https://github.com/jo-inc/camofox-browser)
-REST service.
+REST service.  **Scrapling** is a second *optional fallback* backend backed
+by the external [Scrapling](https://github.com/D4Vinci/Scrapling) MCP
+service — its niche is Cloudflare-protected pages (see
+[Scrapling backend](scrapling.md)).
 
 ### Backend selection
 
@@ -304,8 +307,8 @@ REST service.
 browser:
   primary_backend: botasaurus        # always the primary engine
   fallback_backends: []              # bounded, operator-configured set
-  # To enable the Camofox fallback:
-  #   fallback_backends: ["camofox"]
+  # To enable the optional fallbacks:
+  #   fallback_backends: ["camofox", "scrapling"]   # tried in this order
 ```
 
 When the primary backend fails with an **appropriate** error — a driver
@@ -317,12 +320,15 @@ backend fails, the **primary** backend's error is raised, preserving the
 historical "browser failed" semantics and the original root cause.
 
 The Camofox fallback only participates when it is listed in
-`fallback_backends` **and** the top-level `camofox:` section is enabled.
-When no fallback is configured, the service behaves exactly as before
-(Botasaurus only).  The Camofox *service* runs as a separate container
-(see [Deployment](deployment.md#external-search-backends-searxng-camofox-4get-and-ddgs));
-its client is configured in the top-level `camofox` section
-(see [Camofox client](#camofox-client)).
+`fallback_backends` **and** the top-level `camofox:` section is enabled;
+the Scrapling fallback participates when it is listed **and** the
+`SCRAPER_SCRAPLING_*` settings are enabled (see
+[Scrapling backend](scrapling.md)).  When no fallback is configured, the
+service behaves exactly as before (Botasaurus only).  The Camofox *service*
+runs as a separate container (see
+[Deployment](deployment.md#external-search-backends-searxng-camofox-4get-and-ddgs));
+its client is configured in the top-level `camofox` section (see
+[Camofox client](#camofox-client)).
 
 ### Observability
 
@@ -339,10 +345,15 @@ its client is configured in the top-level `camofox` section
 
 ### Request modes (unchanged)
 
-`mode` remains `http`, `browser`, or `auto` and is the **only** user-facing
-control, exactly as before.  Backend selection is *not* a request field; it is
-server configuration.  `auto` still prefers HTTP and escalates to the browser
-backend(s) only when the HTTP result looks blocked or the HTTP fetch fails.
+`mode` remains `http`, `browser`, or `auto` and is the primary
+user-facing control, exactly as before.  `auto` still prefers HTTP and
+escalates to the browser backend(s) only when the HTTP result looks blocked
+or the HTTP fetch fails.  Backend selection is otherwise *server*
+configuration — with one exception: browser-mode requests may name a
+configured backend explicitly via `browser_backend`
+(`botasaurus` | `camofox` | `scrapling`, ticket #184).  An unconfigured
+backend is a validation error, never a silent downgrade, and the choice is
+folded into the cache key.
 
 ## Camofox client
 
@@ -380,6 +391,29 @@ and the scraper's own concurrency/pool settings bound fallback usage.
 Deployment of the external Camofox service (networking, health, degraded
 behavior, secrets handling) is documented in
 [Deployment](deployment.md#external-search-backends-searxng-camofox-4get-and-ddgs).
+
+## Scrapling client
+
+The optional **Scrapling** backend (external MCP service, Cloudflare-capable
+fallback) is configured through flat environment-backed settings with the
+`SCRAPER_SCRAPLING_` prefix — there is no YAML section:
+
+| Setting | Env var | Default | Purpose |
+| --- | --- | --- | --- |
+| `scrapling_enabled` | `SCRAPER_SCRAPLING_ENABLED` | `false` | Master switch |
+| `scrapling_base_url` | `SCRAPER_SCRAPLING_BASE_URL` | — | e.g. `http://scrapling:8000` |
+| `scrapling_auth_token` | `SCRAPER_SCRAPLING_AUTH_TOKEN` | — | Bearer token (**secret — env only**) |
+| `scrapling_timeout_seconds` | `SCRAPER_SCRAPLING_TIMEOUT_SECONDS` | `120` | Client request timeout (1–3600 s) |
+| `scrapling_page_timeout_ms` | `SCRAPER_SCRAPLING_PAGE_TIMEOUT_MS` | `30000` | Default page timeout (1000–300000 ms) |
+| `scrapling_solve_cloudflare` | `SCRAPER_SCRAPLING_SOLVE_CLOUDFLARE` | `false` | Enable Cloudflare solving by default |
+| `scrapling_max_concurrency` | `SCRAPER_SCRAPLING_MAX_CONCURRENCY` | `5` | Client connection pool size (1–100) |
+
+`base_url` is required when enabled.  Like the Camofox keys, the auth token
+must come from the environment (never a literal config value); an
+unexpanded `${VAR}` placeholder is treated as *unset* with a warning, and
+the token is excluded from serialization and masked in `repr()`.  The full
+integration (protocol, option mapping, deployment, health) is documented in
+[Scrapling backend](scrapling.md).
 
 ## MCP adapter
 

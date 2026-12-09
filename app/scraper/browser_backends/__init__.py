@@ -4,6 +4,8 @@
   :class:`app.scraper.browser_fetcher.BrowserFetcher` (Botasaurus Driver).
 * :mod:`.camofox` — the *optional fallback* backend, backed by the external
   Camofox REST service.
+* :mod:`.scrapling` — another *optional fallback* backend, backed by the
+  external Scrapling MCP service (Cloudflare-capable, ticket #184).
 * :class:`BrowserBackendOrchestrator` — the concrete selection/fallback
   engine the scraper service uses to satisfy the
   :class:`app.scraper.browser_backend.BrowserBackend` contract: try the
@@ -19,6 +21,11 @@ from app.scraper.browser_backends.camofox import (
     build_camofox_backend,
 )
 from app.scraper.browser_backends.orchestrator import BrowserBackendOrchestrator
+from app.scraper.browser_backends.scrapling import (
+    SCRAPLING_NAME,
+    ScraplingBrowserBackend,
+    build_scrapling_backend,
+)
 from app.scraper.browser_fetcher import BrowserFetcher
 
 __all__ = [
@@ -26,10 +33,13 @@ __all__ = [
     "BrowserBackendResult",
     "BotasaurusBackend",
     "CamofoxBrowserBackend",
+    "ScraplingBrowserBackend",
     "BrowserBackendOrchestrator",
     "CAMOFOX_NAME",
+    "SCRAPLING_NAME",
     "build_botasaurus_backend",
     "build_camofox_backend",
+    "build_scrapling_backend",
 ]
 
 

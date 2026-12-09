@@ -169,6 +169,30 @@ async def _camofox_health_report(request: Request, settings: Settings | None) ->
     }
 
 
+async def _scrapling_health_report(request: Request, settings: Settings | None) -> dict[str, Any]:
+    """Build the ``scrapling`` section of the deep health report.
+
+    Probes the external Scrapling MCP service with its cheap ``initialize``
+    handshake (no URL is fetched, no browser page is loaded).  Like Camofox,
+    reachability is *reported but non-fatal*: a down Scrapling never fails
+    the overall check (it is an optional fallback backend), but it is
+    surfaced as **degraded, not unready** (ticket #184).  The entry is only
+    probed when the Scrapling client is enabled in the configuration.
+    """
+    if settings is None:
+        return {"status": "not configured"}
+    client = getattr(request.app.state, "scrapling_client", None)
+    if client is None:
+        return {"status": "disabled"}
+    probe = await client.probe_health()
+    return {
+        "status": "ok" if probe.available else "unreachable",
+        "reason": probe.reason,
+        "server": probe.server_name,
+        "version": probe.server_version,
+    }
+
+
 async def _transcript_health_report(request: Request) -> dict[str, Any]:
     """Build the ``transcript`` section of the deep health report.
 
@@ -371,6 +395,15 @@ async def deep_health(request: Request):
     # Camofox (external browser service) — reported, non-fatal.
     checks["camofox"] = await _camofox_health_report(request, settings)
 
+    # Scrapling (external MCP browser service, ticket #184) — reported,
+    # non-fatal, but an outage degrades the overall status (degraded, not
+    # unready): it is an optional fallback backend, so the restart policy
+    # must never depend on it.
+    scrapling_report = await _scrapling_health_report(request, settings)
+    checks["scrapling"] = scrapling_report
+    if scrapling_report.get("status") == "unreachable":
+        degraded = True
+
     # Transcript subsystem — reported, non-fatal for external provider
     # backends.  A *missing* transcript cache is never fatal: the
     # application lifespan always builds one at startup, so a missing one
@@ -398,6 +431,7 @@ async def deep_health(request: Request):
 
 @router.get("/ready", response_model=ReadinessResponse, tags=["Health"])
 async def readiness(
+    request: Request,
     settings: Settings = Depends(get_settings),
     cache: CacheBackend = Depends(get_cache),
 ):
@@ -428,6 +462,19 @@ async def readiness(
     except Exception as exc:
         checks["cache"] = f"error: {exc}"
         degraded = True
+
+    # Scrapling (external MCP browser service, ticket #184) — an outage is
+    # *degraded, not unready*: it is an optional fallback backend, so the
+    # readiness probe must not fail (and restart traffic) because it is down.
+    scrapling_report = await _scrapling_health_report(request, settings)
+    scrapling_status = scrapling_report.get("status", "disabled")
+    if scrapling_status == "ok":
+        checks["scrapling"] = "ok"
+    elif scrapling_status == "unreachable":
+        checks["scrapling"] = "degraded (unreachable)"
+        degraded = True
+    else:
+        checks["scrapling"] = str(scrapling_status)
 
     # Scraper version info could be added here.
     checks["version"] = "1.0.0"
@@ -481,6 +528,7 @@ async def scrape_url(
             impersonate=request.impersonate,
             block_config=request.block.model_dump(),
             capture_config=request.capture.model_dump(),
+            browser_backend=request.browser_backend,
         )
 
         elapsed = int((time.monotonic() - start) * 1000)
@@ -576,6 +624,7 @@ async def scrape_url_v2(
             impersonate=request.impersonate,
             block_config=request.block.model_dump(),
             capture_config=request.capture.model_dump(),
+            browser_backend=request.browser_backend,
         )
 
         elapsed = int((time.monotonic() - start) * 1000)
@@ -848,6 +897,7 @@ async def scrape_batch(
                     cookie_config=item.cookies.model_dump(),
                     header_config=item.headers.model_dump(),
                     impersonate=item.impersonate,
+                    browser_backend=item.browser_backend,
                 )
                 if item.extract.enabled and item.extract.fields:
                     metrics_collector.inc("extraction_requests_total")

@@ -432,6 +432,16 @@ components:
           $ref: '#/components/schemas/HeaderConfig'
         scroll:
           $ref: '#/components/schemas/ScrollConfig'
+        browser_backend:
+          type: string
+          enum:
+          - botasaurus
+          - camofox
+          - scrapling
+          description: Explicit browser backend for browser-mode fetches. When
+            unset, the configured primary/fallback chain is used. Requests naming a
+            backend that is not configured on this server fail with a validation
+            error. Folded into the cache key.
         block:
           $ref: '#/components/schemas/BlockConfig'
         capture:
@@ -710,6 +720,13 @@ components:
             unavailable, the fetch falls back to plain httpx regardless of this setting.
         scroll:
           $ref: '#/components/schemas/ScrollConfig'
+        browser_backend:
+          type: string
+          enum:
+          - botasaurus
+          - camofox
+          - scrapling
+          description: Explicit browser backend for browser-mode fetches.
         debug:
           $ref: '#/components/schemas/DebugConfig'
         normalize:
@@ -1736,6 +1753,13 @@ paths:
 
         unauthenticated health probe); `disabled` when the client is off.
 
+        The `checks.scrapling` object reports the external Scrapling MCP service
+
+        when the `SCRAPER_SCRAPLING_*` settings are enabled: `status`
+        (`ok`/`unreachable`), `reason`, `server`, `version` (from a single MCP
+        `initialize` handshake — no URL is fetched); `disabled` when the client
+        is off. A Scrapling outage is degraded, not unready: the restart policy
+        never depends on it.
         '
       tags:
       - Health
@@ -1776,6 +1800,11 @@ paths:
                         version: null
                         browser_connected: null
                         pool_size: null
+                      scrapling:
+                        status: ok
+                        reason: null
+                        server: Scrapling MCP
+                        version: 0.5.3
         '401':
           description: Not authorized
         '503':

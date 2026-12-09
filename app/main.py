@@ -26,6 +26,7 @@ from app.jobs.service import JobService
 from app.metrics.prometheus import get_metrics
 from app.plugins.loader import load_plugins
 from app.scraper.browser_pool import BrowserFetcherPool
+from app.scrapling import build_scrapling_client
 from app.search import build_search_cache, build_search_router
 from app.transcript import build_transcript_cache, build_transcript_router
 
@@ -199,6 +200,17 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     else:
         logger.info("Camofox client disabled")
 
+    # ---- Scrapling client (ticket #184)
+    # Client for the external Scrapling MCP service (optional Cloudflare-
+    # capable browser fallback backend).  Built only when the scrapling
+    # settings are enabled; nothing is launched here, only an HTTP client.
+    _scrapling_client = build_scrapling_client(settings)
+    app.state.scrapling_client = _scrapling_client
+    if _scrapling_client is not None:
+        logger.info("Scrapling client ready (external MCP service; no browser launched here)")
+    else:
+        logger.info("Scrapling client disabled")
+
     # ---- Transcript router + result cache
     # Provider-agnostic YouTube transcript stack (mirrors the search
     # stack): an ordered provider registry + capability router, and a
@@ -275,6 +287,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             metrics=metrics,
             browser_fetcher_pool=_browser_fetcher_pool,
             camofox_client=_camofox_client,
+            scrapling_client=_scrapling_client,
         )
         await _job_service.start()
         app.state.job_service = _job_service
@@ -308,6 +321,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
             await close()
     if _camofox_client is not None:
         await _camofox_client.close()
+    if _scrapling_client is not None:
+        await _scrapling_client.close()
     # Close the shared http client used by plugins
     if hasattr(app.state, "http_client"):
         await app.state.http_client.aclose()

@@ -73,6 +73,13 @@ def is_fallback_appropriate(exc: BaseException) -> bool:
 
     if isinstance(exc, CamofoxError):
         return True
+    # The Scrapling client raises the ScraplingError family; treat the whole
+    # family as appropriate so an upstream Scrapling problem is not re-raised
+    # as a "browser failed" when a *later* backend could still work.
+    from app.core.errors import ScraplingError
+
+    if isinstance(exc, ScraplingError):
+        return True
     # ValidationError and other non-browser errors → not appropriate.
     return False
 
