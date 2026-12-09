@@ -80,7 +80,7 @@ proxy:
 
 ```yaml
 cache:
-  backend: sqlite    # 'redis' (shared) or 'memory' (in-process, dev/tests)
+  backend: sqlite    # 'redis' (shared), 'memory' (in-process) or 'tiered' (L1+L2)
 ```
 
 The backend is selected by the factory (`app/cache/factory.py`); everything
@@ -124,6 +124,27 @@ cache:
 Environment overrides: `SCRAPER_CACHE_REDIS_URL`,
 `SCRAPER_CACHE_REDIS_KEY_PREFIX`, `SCRAPER_CACHE_REDIS_SOCKET_TIMEOUT_SECONDS`,
 `SCRAPER_CACHE_REDIS_MAX_CONNECTIONS`, `SCRAPER_CACHE_REDIS_SSL_CERT_REQS`.
+
+### Tiered backend (memory L1 + shared L2)
+
+```yaml
+cache:
+  backend: tiered
+  tiered_l1: memory             # only 'memory' is implemented for L1
+  tiered_l2: redis              # 'redis'/Valkey; 'postgres' is deferred (fails fast)
+  l1_ttl_seconds: 30            # L1 retention window (latency/consistency dial)
+```
+
+Composes an in-process L1 in front of the shared Redis L2 to cut round
+trips on hot keys: reads are read-through (L2 hits backfill L1 with a
+retention capped by `l1_ttl_seconds` and the entry TTL), writes are
+write-through, deletes/purges invalidate both layers, and an L2 outage
+degrades to L1-only. **Consistency trade-off:** across replicas, L1 may
+serve data up to `l1_ttl_seconds` stale after a purge on another replica.
+All the Redis settings above also apply to the L2 layer.
+
+Environment overrides: `SCRAPER_CACHE_TIERED_L1`, `SCRAPER_CACHE_TIERED_L2`,
+`SCRAPER_CACHE_L1_TTL_SECONDS`.
 
 ### Memory backend (dev/tests)
 
