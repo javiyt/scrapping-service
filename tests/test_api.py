@@ -83,6 +83,7 @@ class TestHealthEndpoint:
         app.state.settings = Settings(api_key=VALID_API_KEY)
         app.state.cache = MagicMock()
         app.state.cache.stats.return_value = {"total_entries": 0}
+        app.state.cache.health.return_value = {"backend": "sqlite", "status": "ok"}
         app.state.search_cache = SearchCache(
             store=MagicMock(),
             router=SearchRouter(SearchProviderRegistry([])),
@@ -106,6 +107,7 @@ class TestHealthEndpoint:
         )
         app.state.cache = MagicMock()
         app.state.cache.stats.return_value = {"total_entries": 0}
+        app.state.cache.health.return_value = {"backend": "sqlite", "status": "ok"}
         metrics = get_metrics()
         metrics.mark_scrape_success()
         metrics.mark_scrape_error()
@@ -122,6 +124,7 @@ class TestHealthEndpoint:
         app.state.settings = Settings(api_key=VALID_API_KEY)
         app.state.cache = MagicMock()
         app.state.cache.stats.return_value = {"total_entries": 0}
+        app.state.cache.health.return_value = {"backend": "sqlite", "status": "ok"}
         app.state.search_cache = SearchCache(
             store=MagicMock(),
             router=SearchRouter(SearchProviderRegistry([])),
@@ -139,6 +142,7 @@ class TestHealthEndpoint:
         app.state.settings = Settings(api_key=VALID_API_KEY)
         app.state.cache = MagicMock()
         app.state.cache.stats.return_value = {"total_entries": 0}
+        app.state.cache.health.return_value = {"backend": "sqlite", "status": "ok"}
         app.state.search_cache = SearchCache(
             store=MagicMock(),
             router=SearchRouter(SearchProviderRegistry([])),
@@ -168,6 +172,7 @@ class TestHealthEndpoint:
         app.state.settings = Settings(api_key=VALID_API_KEY)
         app.state.cache = MagicMock()
         app.state.cache.stats.return_value = {"total_entries": 0}
+        app.state.cache.health.return_value = {"backend": "sqlite", "status": "ok"}
         app.state.search_cache = SearchCache(
             store=MagicMock(),
             router=SearchRouter(SearchProviderRegistry([])),
@@ -615,6 +620,7 @@ class TestReadyEndpoint:
     def test_ready_without_auth(self):
         app.state.cache = MagicMock()
         app.state.cache.stats.return_value = {"total_entries": 0}
+        app.state.cache.health.return_value = {"backend": "sqlite", "status": "ok"}
         client = TestClient(app)
 
         response = client.get("/ready")

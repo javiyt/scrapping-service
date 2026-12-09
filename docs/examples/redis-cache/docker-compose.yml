@@ -1,0 +1,49 @@
+# docker-compose example: scrapping-service with the Redis cache backend.
+#
+#   docker compose up -d
+#
+# - The service caches scrape/search/transcript results in Redis
+#   (SCRAPER_CACHE_BACKEND=redis) instead of the default SQLite file.
+# - Redis runs with the eviction policy the service recommends
+#   (maxmemory + allkeys-lru): the service never trims by row/size caps in
+#   Redis, so the server owns eviction. A volume is optional — the cache is
+#   disposable and survives container restarts without persistence.
+# - Put the API key (and a Redis password, if you expose the server) in a
+#   .env file next to this compose file — never in the compose file itself.
+
+services:
+  scrapping-service:
+    image: ghcr.io/javiyt/scrapping-service:latest
+    build: ../../.. # use the local checkout instead of GHCR when testing
+    ports:
+      - "8000:8000"
+    environment:
+      SCRAPER_API_KEY: ${SCRAPER_API_KEY:?set SCRAPER_API_KEY in .env}
+      SCRAPER_CACHE_BACKEND: redis
+      SCRAPER_CACHE_REDIS_URL: redis://redis:6379/0
+      # Optional: password auth (put the secret in .env, e.g.
+      # SCRAPER_CACHE_REDIS_URL=redis://:***@redis:6379/0)
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  redis:
+    image: valkey/valkey:8-alpine
+    command: >
+      valkey-server
+      --maxmemory 256mb
+      --maxmemory-policy allkeys-lru
+      --save ""
+      --appendonly no
+    ports:
+      - "127.0.0.1:6379:6379" # local debugging only; remove in production
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5

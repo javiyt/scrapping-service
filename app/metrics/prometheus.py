@@ -71,6 +71,8 @@ class MetricsCollector:
         # Labelled counters: metric name -> {((label, value), ...) -> count}.
         # Label keys are sorted so series render deterministically.
         self._labeled_counters: dict[str, dict[tuple[tuple[str, str], ...], int]] = {}
+        # Labelled gauges (e.g. cache-backend connection state), same shape.
+        self._labeled_gauges: dict[str, dict[tuple[tuple[str, str], ...], float]] = {}
         self._gauges: dict[str, int | float] = {}
         self._up: bool = True
         self._consecutive_scrape_errors = 0
@@ -97,18 +99,21 @@ class MetricsCollector:
             else:
                 self._counters[name] = self._counters.get(name, 0) + value
 
-    def get(self, name: str, **labels: str) -> int:
+    def get(self, name: str, **labels: str) -> int | float:
         """Return the current value of a counter (plain or labelled).
 
         A convenience accessor for tests and debug endpoints.  With labels,
-        the labelled series is looked up; with no labels the plain counter is
-        returned.  Missing series return 0.
+        the labelled series is looked up (counters first, then gauges); with
+        no labels the plain counter is returned.  Missing series return 0.
         """
         with self._lock:
             if labels:
-                series = self._labeled_counters.get(name, {})
                 key = tuple(sorted(labels.items()))
-                return series.get(key, 0)
+                series = self._labeled_counters.get(name, {})
+                if key in series:
+                    return series[key]
+                gauge = self._labeled_gauges.get(name, {})
+                return gauge.get(key, 0)
             return self._counters.get(name, 0)
 
     def reset(self) -> None:
@@ -123,6 +128,7 @@ class MetricsCollector:
             for name in self._latencies:
                 self._latencies[name] = 0.0
             self._labeled_counters.clear()
+            self._labeled_gauges.clear()
             self._gauges.clear()
             self._consecutive_scrape_errors = 0
             self._last_scrape_error_at = None
@@ -218,16 +224,63 @@ class MetricsCollector:
         """Escape a label value for the Prometheus text format."""
         return value.replace("\\", "\\\\").replace('"', '\\"')
 
+    def _label_part(self, labels: tuple[tuple[str, str], ...]) -> str:
+        return ",".join(f'{key}="{self._escape_label(value)}"' for key, value in labels)
+
+    def _labeled_counter_lines(self, name: str, help_text: str) -> list[str]:
+        """Render a labelled counter (HELP/TYPE header + one line per series)."""
+        lines = [f"# HELP {name} {help_text}", f"# TYPE {name} counter"]
+        for labels, val in sorted(self._labeled_counters.get(name, {}).items()):
+            lines.append(f"{name}{{{self._label_part(labels)}}} {val}")
+        lines.append("")
+        return lines
+
+    def _labeled_gauge_lines(self, name: str, help_text: str) -> list[str]:
+        """Render a labelled gauge (HELP/TYPE header + one line per series)."""
+        lines = [f"# HELP {name} {help_text}", f"# TYPE {name} gauge"]
+        for labels, val in sorted(self._labeled_gauges.get(name, {}).items()):
+            lines.append(f"{name}{{{self._label_part(labels)}}} {val}")
+        lines.append("")
+        return lines
+
+    def _cache_result_lines(self, name: str, help_text: str) -> list[str]:
+        """Render a cache result counter.
+
+        Labelled series (``backend`` label) replace the plain counter when
+        present, so a deployment never exposes the same metric both ways;
+        plain counters without labels still render for standalone usage.
+        """
+        series = self._labeled_counters.get(name)
+        if series:
+            return self._labeled_counter_lines(name, help_text)
+        val = self._counters.get(name, 0)
+        return [
+            f"# HELP {name} {help_text}",
+            f"# TYPE {name} counter",
+            f"{name} {val}",
+            "",
+        ]
+
     def set_up(self, up: bool) -> None:
         with self._lock:
             self._up = up
 
     # ---------------------------------------------------------------- gauges
 
-    def set_gauge(self, name: str, value: int | float) -> None:
-        """Set a gauge metric to an absolute value."""
+    def set_gauge(self, name: str, value: int | float, **labels: str) -> None:
+        """Set a gauge metric to an absolute value.
+
+        With labels the value is tracked as a distinct labelled series
+        (e.g. ``cache_backend_up{backend="redis"}``); label values must come
+        from a bounded, operator-configured set — never user input.
+        """
         with self._lock:
-            self._gauges[name] = value
+            if labels:
+                series = self._labeled_gauges.setdefault(name, {})
+                key = tuple(sorted(labels.items()))
+                series[key] = value
+            else:
+                self._gauges[name] = value
 
     # --------------------------------------------------------------- render
 
@@ -251,18 +304,24 @@ class MetricsCollector:
                 "# TYPE scrape_error_total counter",
                 f"scrape_error_total {self._counters.get('scrape_error_total', 0)}",
                 "",
-                "# HELP cache_hits_total Cache hits",
-                "# TYPE cache_hits_total counter",
-                f"cache_hits_total {self._counters.get('cache_hits_total', 0)}",
                 "",
-                "# HELP cache_misses_total Cache misses",
-                "# TYPE cache_misses_total counter",
-                f"cache_misses_total {self._counters.get('cache_misses_total', 0)}",
-                "",
-                "# HELP cache_stale_hits_total Stale cache served on error",
-                "# TYPE cache_stale_hits_total counter",
-                f"cache_stale_hits_total {self._counters.get('cache_stale_hits_total', 0)}",
-                "",
+                # Cache result counters, labelled by cache backend.  The
+                # ``backend`` label is the operator-configured backend name
+                # (``sqlite``/``memory``/``redis``) — never user input.
+                # When labelled series exist they replace the plain series
+                # (no double counting).
+                *self._cache_result_lines(
+                    "cache_hits_total",
+                    "Cache hits, by cache backend",
+                ),
+                *self._cache_result_lines(
+                    "cache_misses_total",
+                    "Cache misses, by cache backend",
+                ),
+                *self._cache_result_lines(
+                    "cache_stale_hits_total",
+                    "Stale cache served on error, by cache backend",
+                ),
                 "# HELP extraction_requests_total Total extraction requests",
                 "# TYPE extraction_requests_total counter",
                 f"extraction_requests_total {self._counters.get('extraction_requests_total', 0)}",
@@ -323,14 +382,19 @@ class MetricsCollector:
                 lines.append(f"{counter_name}{suffix} {val}")
                 lines.append("")
 
-            # Search result cache counters
+            # Search result cache counters (hits/misses carry the ``backend``
+            # label when the cache layer was built with one; the error counter
+            # stays unlabelled — it tracks search executions, not the backend).
             for counter_name, help_text in [
-                ("search_cache_hits_total", "Search result cache hits"),
-                ("search_cache_misses_total", "Search result cache misses"),
+                ("search_cache_hits_total", "Search result cache hits, by cache backend"),
+                ("search_cache_misses_total", "Search result cache misses, by cache backend"),
                 (
                     "search_cache_stale_hits_total",
-                    "Stale search cache entries served on provider error",
+                    "Stale search cache entries served on provider error, by cache backend",
                 ),
+            ]:
+                lines.extend(self._cache_result_lines(counter_name, help_text))
+            for counter_name, help_text in [
                 (
                     "search_cache_errors_total",
                     "Search executions that failed (before any stale fallback)",
@@ -392,14 +456,21 @@ class MetricsCollector:
 
             lines.append("")
 
-            # Transcript result cache counters
+            # Transcript result cache counters (hits/misses carry the
+            # ``backend`` label when the cache layer was built with one).
             for counter_name, help_text in [
-                ("transcript_cache_hits_total", "Transcript result cache hits"),
-                ("transcript_cache_misses_total", "Transcript result cache misses"),
+                ("transcript_cache_hits_total", "Transcript result cache hits, by cache backend"),
+                (
+                    "transcript_cache_misses_total",
+                    "Transcript result cache misses, by cache backend",
+                ),
                 (
                     "transcript_cache_stale_hits_total",
-                    "Stale transcript cache entries served on provider error",
+                    "Stale transcript cache entries served on provider error, by cache backend",
                 ),
+            ]:
+                lines.extend(self._cache_result_lines(counter_name, help_text))
+            for counter_name, help_text in [
                 (
                     "transcript_cache_errors_total",
                     "Transcript cache read/write errors (degraded to live/uncached)",
@@ -410,6 +481,28 @@ class MetricsCollector:
                 lines.append(f"# TYPE {counter_name} counter")
                 lines.append(f"{counter_name} {val}")
                 lines.append("")
+
+            # Cache-backend infrastructure metrics.  The ``backend`` label is
+            # the operator-configured backend name (``sqlite``/``memory``/
+            # ``redis``) — a bounded set, never user input.
+            lines.extend(
+                self._labeled_counter_lines(
+                    "cache_backend_errors_total",
+                    "Cache backend operation errors, by backend",
+                )
+            )
+            lines.extend(
+                self._labeled_counter_lines(
+                    "cache_backend_duration_ms_sum",
+                    "Cache backend operation duration in ms (for avg), by backend",
+                )
+            )
+            lines.extend(
+                self._labeled_gauge_lines(
+                    "cache_backend_up",
+                    "Cache backend connection state (1 = up, 0 = down), by backend",
+                )
+            )
 
             # Transcript request counters (API-level)
             for counter_name, help_text in [

@@ -26,6 +26,7 @@ from app.api.dependencies import (
 from app.auth.models import AuthContext
 from app.cache.contract import CacheBackend
 from app.cache.crawl_store import CrawlStore
+from app.cache.factory import cache_backend_label
 from app.cache.models import CacheCleanupResult, CacheVacuumResult
 from app.core.config import Settings
 from app.core.errors import ScraperError
@@ -217,13 +218,16 @@ async def _transcript_health_report(request: Request) -> dict[str, Any]:
 
 
 @health_router.get("/health", response_model=HealthResponse, tags=["Health"])
-async def health():
+async def health(settings: Settings = Depends(get_settings)):
     """Liveness check.  Always returns 200 when the service is running.
 
     Deliberately I/O-free: it never touches the cache or any external
-    dependency (including search providers), so liveness stays cheap.
+    dependency (including search providers), so liveness stays cheap.  It
+    does report the *configured* cache backend name (config only, no I/O);
+    the backend's live status is reported by ``/health/deep`` and
+    ``/ready`` instead (ticket #168).
     """
-    return HealthResponse()
+    return HealthResponse(cache_backend=cache_backend_label(settings))
 
 
 async def _plugins_health_report(request: Request) -> dict[str, Any]:
@@ -309,6 +313,7 @@ async def deep_health(request: Request):
     """
     checks: dict[str, Any] = {}
     ok = True
+    degraded = False
 
     settings: Settings | None = getattr(request.app.state, "settings", None)
     if settings is None:
@@ -326,12 +331,18 @@ async def deep_health(request: Request):
         checks["cache"] = "unavailable"
         ok = False
     else:
-        try:
-            cache.stats()
+        # Report the active backend and its live status.  A backend outage
+        # is *degraded, not unready* (ticket #168): the cache is best
+        # effort — reads degrade to misses — so the restart probe must not
+        # fail (and restart the container) because Redis is down.
+        cache_health = cache.health()
+        checks["cache_backend"] = cache_health.get("backend", "unknown")
+        status = cache_health.get("status", "unknown")
+        if status == "ok":
             checks["cache"] = "ok"
-        except Exception as exc:
-            checks["cache"] = f"error: {exc}"
-            ok = False
+        else:
+            checks["cache"] = f"degraded ({status})"
+            degraded = True
 
     metrics = get_metrics()
     snapshot = metrics.health_snapshot()
@@ -376,7 +387,7 @@ async def deep_health(request: Request):
     # Plugin subsystem — reported, non-fatal.
     checks["plugins"] = await _plugins_health_report(request)
 
-    response = ReadinessResponse(status="ok" if ok else "degraded", checks=checks)
+    response = ReadinessResponse(status="ok" if ok and not degraded else "degraded", checks=checks)
     if ok:
         return response
     return JSONResponse(status_code=503, content=response.model_dump())
@@ -393,6 +404,7 @@ async def readiness(
     """Readiness probe — verifies config, cache, and scraper are all initialised."""
     checks: dict[str, str] = {}
     ok = True
+    degraded = False
 
     # Config loaded?
     if settings is None:
@@ -401,18 +413,26 @@ async def readiness(
     else:
         checks["config"] = "ok"
 
-    # Cache reachable?
+    # Cache reachable?  Report the active backend and its live status via
+    # the contract's ``health()`` (never raises).  A backend outage is
+    # *degraded, not unready* (ticket #168): cache reads degrade to misses,
+    # so the service keeps serving.
     try:
-        cache.stats()
-        checks["cache"] = "ok"
+        cache_health = cache.health()
+        checks["cache_backend"] = cache_health.get("backend", "unknown")
+        if cache_health.get("status") == "ok":
+            checks["cache"] = "ok"
+        else:
+            checks["cache"] = f"degraded ({cache_health.get('status', 'unknown')})"
+            degraded = True
     except Exception as exc:
         checks["cache"] = f"error: {exc}"
-        ok = False
+        degraded = True
 
     # Scraper version info could be added here.
     checks["version"] = "1.0.0"
 
-    if not ok:
+    if not ok or degraded:
         return ReadinessResponse(status="degraded", checks=checks)
     return ReadinessResponse(status="ok", checks=checks)
 
@@ -435,6 +455,7 @@ async def scrape_url(
     request: ScrapeRequest,
     scraper: ScraperService = Depends(get_scraper),
     metrics_collector: MetricsCollector = Depends(get_metrics),
+    settings: Settings = Depends(get_settings),
     auth_context: AuthContext | None = Depends(get_auth_context),
     expose_profile: bool = Depends(get_expose_profile),
 ):
@@ -466,11 +487,16 @@ async def scrape_url(
         metrics_collector.observe_latency(elapsed)
 
         if result.get("from_cache"):
-            metrics_collector.inc("cache_hits_total")
+            # Cache result counters carry the ``backend`` label (the configured
+            # cache backend name — bounded set, never user input) so metrics
+            # reflect the active backend (ticket #168).
+            metrics_collector.inc("cache_hits_total", backend=cache_backend_label(settings))
             if result.get("stale"):
-                metrics_collector.inc("cache_hits_total")  # also counts as hit
+                metrics_collector.inc(
+                    "cache_hits_total", backend=cache_backend_label(settings)
+                )  # also counts as hit
         else:
-            metrics_collector.inc("cache_misses_total")
+            metrics_collector.inc("cache_misses_total", backend=cache_backend_label(settings))
 
         if request.extract.enabled and request.extract.fields:
             metrics_collector.inc("extraction_requests_total")
@@ -523,6 +549,7 @@ async def scrape_url_v2(
     request: V2ScrapeRequest,
     scraper: ScraperService = Depends(get_scraper),
     metrics_collector: MetricsCollector = Depends(get_metrics),
+    settings: Settings = Depends(get_settings),
     auth_context: AuthContext | None = Depends(get_auth_context),
     expose_profile: bool = Depends(get_expose_profile),
 ):
@@ -553,11 +580,11 @@ async def scrape_url_v2(
         metrics_collector.observe_latency(elapsed)
 
         if result.get("from_cache"):
-            metrics_collector.inc("cache_hits_total")
+            metrics_collector.inc("cache_hits_total", backend=cache_backend_label(settings))
             if result.get("stale"):
-                metrics_collector.inc("cache_hits_total")
+                metrics_collector.inc("cache_hits_total", backend=cache_backend_label(settings))
         else:
-            metrics_collector.inc("cache_misses_total")
+            metrics_collector.inc("cache_misses_total", backend=cache_backend_label(settings))
 
         if request.extract.enabled and request.extract.fields:
             metrics_collector.inc("extraction_requests_total")

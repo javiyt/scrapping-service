@@ -22,6 +22,7 @@ nav:
   - Architecture: architecture.md
   - Getting Started: getting-started.md
   - Configuration: configuration.md
+  - Cache Backends: cache.md
   - Search Providers: search-providers.md
   - Transcripts: transcripts.md
   - Plugins: plugins.md

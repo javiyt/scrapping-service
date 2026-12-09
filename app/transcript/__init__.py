@@ -19,6 +19,7 @@ Transcript-specific errors live in :mod:`app.core.errors`.
 """
 
 from app.cache.contract import CacheBackend
+from app.cache.factory import cache_backend_label
 from app.core.config import Settings
 from app.metrics.prometheus import MetricsCollector
 from app.transcript.cache import (
@@ -88,4 +89,5 @@ def build_transcript_cache(
         router=router,
         config=TranscriptCacheConfig.from_settings(settings),
         metrics=metrics,
+        backend_label=cache_backend_label(settings),
     )
