@@ -33,6 +33,23 @@ overrides can further specialize scrape behavior.
 | `SCRAPER_SEARCH_SEARXNG_TIMEOUT_SECONDS` | SearXNG HTTP timeout. |
 | `SCRAPER_SEARCH_SEARXNG_DEFAULT_LANGUAGE` | Default BCP-47 language. |
 | `SCRAPER_SEARCH_SEARXNG_CONFIG_CACHE_TTL_SECONDS` | SearXNG `/config` discovery cache TTL. |
+| `SCRAPER_SEARCH_4GET_ENABLED` | Enable the 4get search provider. |
+| `SCRAPER_SEARCH_4GET_BASE_URL` | Base URL of the self-hosted 4get instance. |
+| `SCRAPER_SEARCH_4GET_TIMEOUT_SECONDS` | 4get HTTP timeout. |
+| `SCRAPER_SEARCH_4GET_PASS_TOKEN` | 4get pass cookie (**secret — env only**). |
+| `SCRAPER_SEARCH_4GET_SCRAPER` | Default 4get engine (instance-defined). |
+| `SCRAPER_SEARCH_4GET_DEFAULT_LANGUAGE` | Default BCP-47 language sent as `lang`. |
+| `SCRAPER_SEARCH_4GET_DEFAULT_REGION` | Default country hint sent as `country`. |
+| `SCRAPER_SEARCH_4GET_DEFAULT_NSFW` | Safe-search default (`false` = moderate off). |
+| `SCRAPER_SEARCH_4GET_HEALTH_CACHE_TTL_SECONDS` | `/ami4get` probe cache TTL. |
+| `SCRAPER_SEARCH_DDGS_ENABLED` | Enable the DDGS search provider. |
+| `SCRAPER_SEARCH_DDGS_TIMEOUT_SECONDS` | DDGS scraping timeout. |
+| `SCRAPER_SEARCH_DDGS_PROXY` | DDGS proxy URL (may embed credentials — **secret — env only**). |
+| `SCRAPER_SEARCH_DDGS_DEFAULT_REGION` | DDGS region (e.g. `us-en`, `wt-wt` for no region). |
+| `SCRAPER_SEARCH_DDGS_DEFAULT_BACKEND` | DDGS backend/engine (`auto` or e.g. `duckduckgo`, `brave`). |
+| `SCRAPER_SEARCH_DDGS_MAX_RESULTS` | Default result cap per search (1-100). |
+| `SCRAPER_SEARCH_DDGS_VERIFY` | TLS verification for DDGS scraping. |
+| `SCRAPER_SEARCH_DDGS_MAX_CONCURRENT_SEARCHES` | In-process DDGS concurrency cap. |
 | `SCRAPER_SEARCH_CACHE_ENABLED` | Enable the search result cache. |
 | `SCRAPER_SEARCH_CACHE_DEFAULT_TTL_SECONDS` | Default search result TTL (`0` = never expires). |
 | `SCRAPER_SEARCH_CACHE_STALE_IF_ERROR` | Serve an expired search entry when the live search fails. |
@@ -78,7 +95,7 @@ The `search` section configures the provider-agnostic search API (see
 ```yaml
 search:
   default_provider: auto        # or an explicit provider name (no fallback)
-  provider_order: [searxng]     # routing priority for auto mode
+  provider_order: [searxng, ddgs, 4get, camofox]   # routing priority for auto mode
   probe_timeout_seconds: 10     # bound for the capabilities/health probe
   cache:
     enabled: true
@@ -91,7 +108,35 @@ search:
       timeout_seconds: 15
       default_language: null
       config_cache_ttl_seconds: 3600
+    camofox:
+      enabled: false            # browser-backed Google/Reddit/YouTube search
+      max_results: null
+    4get:
+      enabled: false            # requires a self-hosted instance (never 4get.ca)
+      base_url: null            # e.g. http://4get:8080
+      timeout_seconds: 15
+      pass_token: null          # secret — env only (SCRAPER_SEARCH_4GET_PASS_TOKEN)
+      scraper: null             # optional default engine (instance-defined)
+      default_language: null
+      default_region: null
+      default_nsfw: false
+      health_cache_ttl_seconds: 300
+    ddgs:
+      enabled: false            # requires the optional extra (pip install '.[search-ddgs]')
+      timeout_seconds: 10
+      proxy: null               # secret — env only (SCRAPER_SEARCH_DDGS_PROXY)
+      default_region: us-en
+      default_backend: auto
+      max_results: 25
+      verify: true
+      max_concurrent_searches: 4
 ```
+
+Routing priority (`provider_order`) is the recommended starting point for
+auto mode: `searxng` first (self-hosted, no third-party rate limits), then
+`ddgs` and `4get` (both rate-limit-prone — keep the result cache on and let
+the router fall back on transient failures), then `camofox` last
+(browser-backed, most expensive).  Unknown names are ignored with a warning.
 
 Requests override the cache TTL per request (`cache_ttl_seconds`) and bypass
 it (`force_refresh`). Stale-if-error serves an expired entry — flagged via
@@ -207,7 +252,7 @@ The Camofox fallback only participates when it is listed in
 `fallback_backends` **and** the top-level `camofox:` section is enabled.
 When no fallback is configured, the service behaves exactly as before
 (Botasaurus only).  The Camofox *service* runs as a separate container
-(see [Deployment](deployment.md#external-search-backends-searxng-and-camofox));
+(see [Deployment](deployment.md#external-search-backends-searxng-camofox-4get-and-ddgs));
 its client is configured in the top-level `camofox` section
 (see [Camofox client](#camofox-client)).
 
@@ -266,7 +311,7 @@ and the scraper's own concurrency/pool settings bound fallback usage.
 
 Deployment of the external Camofox service (networking, health, degraded
 behavior, secrets handling) is documented in
-[Deployment](deployment.md#external-search-backends-searxng-and-camofox).
+[Deployment](deployment.md#external-search-backends-searxng-camofox-4get-and-ddgs).
 
 ## MCP adapter
 

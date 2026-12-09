@@ -38,7 +38,7 @@ FastAPI app
 ScraperService                  Search API                  Transcript API
   |--------- HttpFetcher         |--------- SearchRouter           |--------- TranscriptRouter (fallback chain)
   |--------- BrowserFetcher      |--------- Search result cache      |--------- Transcript result cache (SQLite)
-  |--------- SQLite cache        |--------- SearXNG / Camofox providers |--------- Camofox provider (more to come)
+  |--------- SQLite cache        |--------- SearXNG / Camofox / 4get / DDGS providers |--------- Camofox provider (more to come)
   |--------- Job service
   |
   v

@@ -15,7 +15,7 @@ SearchCache (result cache: TTL, stale-if-error, shared by all providers)
 SearchRouter (capability-aware: probe, select, fall back on transient errors)
   |
   v
-SearchProvider (SearXNG / Camofox / 4get today; more later) -> normalised SearchResponse
+SearchProvider (SearXNG / Camofox / 4get / DDGS today; more later) -> normalised SearchResponse
   |
   v
 SearchApiResponse (stable envelope — raw provider payloads never appear)
@@ -124,7 +124,7 @@ back on it.
 ```yaml
 # configs/config.yaml
 search:
-  provider_order: [searxng, camofox, 4get]   # routing priority for auto mode
+  provider_order: [searxng, ddgs, 4get, camofox]   # routing priority for auto mode
   providers:
     4get:
       enabled: true
@@ -183,6 +183,95 @@ Environment overrides (take priority over YAML): `SCRAPER_SEARCH_4GET_ENABLED`,
   `invalid_provider_response`, HTTP 429 → `no_provider_available` (clear,
   non-retryable pass-configuration error). No upstream body, instance URL,
   or pass token ever appears in a raised error.
+
+## DDGS
+
+DDGS (the `ddgs` library, formerly `duckduckgo_search`) scrapes DuckDuckGo
+— and several other engines — **in-process**, with no self-hosted instance
+required. It is **disabled by default** and an **optional dependency**: the
+library is not installed by default, so the provider reports
+`available: false` until you install the extra:
+
+```bash
+pip install '.[search-ddgs]'        # or: docker build --build-arg INSTALL_DDGS=1 .
+```
+
+Rate-limit caveat: DDGS relies on **unofficial scraping** of third-party
+engines. Sustained or high-volume traffic gets rate-limited/blocked (the
+library raises its own rate-limit/timeout exceptions). Keep the search
+result cache on (a generous `default_ttl_seconds`, e.g. 900+, is
+recommended), cap `max_concurrent_searches`, and let the router fall back to
+another provider when DDGS blocks — that is exactly the transient path the
+router's fallback policy covers. Consider `proxy` (e.g. a rotating-residential
+proxy URL) for anything beyond light use; it is a secret (may embed
+credentials) and is never echoed in logs, errors, or `/health/deep`.
+
+### Configure the provider
+
+```yaml
+# configs/config.yaml
+search:
+  provider_order: [searxng, ddgs, 4get, camofox]   # routing priority for auto mode
+  providers:
+    ddgs:
+      enabled: true
+      timeout_seconds: 10          # per-search ceiling (scraping runs off-loop)
+      proxy: ${SCRAPER_DDGS_PROXY} # secret, never a literal (optional)
+      default_region: us-en        # region weight (us-en, wt-wt = no region, ...)
+      default_backend: auto        # e.g. duckduckgo, brave, bing, google, ... or auto
+      max_results: 25              # default result cap per search (1-100)
+      verify: true                 # TLS verification
+      max_concurrent_searches: 4   # in-process concurrency cap (rate-limit guard)
+```
+
+Environment overrides (take priority over YAML): `SCRAPER_SEARCH_DDGS_ENABLED`,
+`SCRAPER_SEARCH_DDGS_TIMEOUT_SECONDS`, `SCRAPER_SEARCH_DDGS_PROXY`,
+`SCRAPER_SEARCH_DDGS_DEFAULT_REGION`, `SCRAPER_SEARCH_DDGS_DEFAULT_BACKEND`,
+`SCRAPER_SEARCH_DDGS_MAX_RESULTS`, `SCRAPER_SEARCH_DDGS_VERIFY`,
+`SCRAPER_SEARCH_DDGS_MAX_CONCURRENT_SEARCHES`.
+
+### DDGS behaviour
+
+- **Health** — `capabilities()` is a pure in-process check ("is the library
+  importable and the client configured?"); **no live search is ever issued**
+  for health — engines rate-limit aggressively and a probe would burn quota.
+  `GET /health/deep` merges the zero-I/O `diagnostics()` snapshot
+  (`library_importable`, `proxy_configured` — never the proxy value —, the
+  unavailable reason, and the configured defaults).
+- **Verticals** — `web`/`news`/`images`/`videos` map to the library's text/
+  news/images/videos methods; all time-range filters, safe-search levels and
+  language are supported. Paging is advertised (`supports_paging: true`).
+- **Backends** — engines differ per vertical (e.g. videos: duckduckgo only),
+  so no cross-vertical source list is advertised; a requested `sources`
+  entry is validated per vertical at search time against the library's live
+  engine list (`default_backend: auto` lets the library pick).
+- **Concurrency** — every search runs in a worker thread (`asyncio.to_thread`)
+  behind an `asyncio.wait_for` ceiling (`timeout_seconds`) and a semaphore
+  (`max_concurrent_searches`), so the event loop is never blocked and engines
+  are never hammered.
+- **Normalization** — `title`, URL (`url`/`href`/`embed_url`), snippet and
+  thumbnail are extracted defensively (engines return different shapes);
+  dates are parsed to UTC ISO timestamps. DDGS-specific names live only in
+  `app/search/providers/ddgs/mapping.py`; nothing backend-specific reaches
+  the public response.
+- **Errors** — rate-limit / block / network → `search_provider_unavailable`,
+  timeout → `search_provider_timeout` (both transient: the router falls
+  back to the next provider); "no results" surfaces as a normal empty
+  response, not an error. Library exception text is never exposed upstream.
+
+## Degradation matrix
+
+Search availability degrades gracefully — `GET /health` stays I/O-free, and
+`GET /health/deep` reports the search subsystem without ever failing the
+check (container restart policy never depends on search backends):
+
+| Failure | What clients see |
+| --- | --- |
+| 4get instance unreachable | `provider: auto` requests skip it (router probes `/ami4get`); explicit `provider: 4get` fails with `search_provider_unavailable` (503). |
+| 4get requires a pass (HTTP 429) | A clear, **non-fallback** `no_provider_available` error telling the operator to set `SCRAPER_SEARCH_4GET_PASS_TOKEN`. |
+| DDGS blocked / rate-limited | `search_provider_unavailable` (504/503 class) — transient, so auto requests fall back to the next healthy provider. |
+| DDGS library not installed | Provider reports `available: false` (deep health shows `library_importable: false` with the install hint); auto requests skip it, explicit requests fail clearly. |
+| All providers down | `503 no_provider_available`, unless a stale result-cache entry can be served (`search.cache.stale_if_error`, flagged via `metadata.stale`). Normal scraping is unaffected. |
 
 ## Adding a new provider
 

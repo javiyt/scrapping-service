@@ -1,0 +1,33 @@
+[Unit]
+Description=4get metasearch container (self-hosted external search backend for scraper-api)
+Documentation=https://git.lolcat.ca/lolcat/4get
+Wants=scraper-api-network.network
+After=network-online.target scraper-api-network.network
+
+[Container]
+# Upstream image (see the repo's docker-compose.yaml):
+#   https://git.4rpa.net/lolcat/4get/src/branch/master/docker-compose.yaml
+Image=docker.io/luuul/4get:latest
+ContainerName=fourget
+Network=scraper-network
+# Private only — do not add a Port= line.  4get serves plain HTTP on :80;
+# the scraper reaches it at http://fourget (search.providers."4get".base_url).
+Environment=FOURGET_PROTO=http
+# If your instance enforces bot protection, complete the captcha at the
+# instance URL once and configure the resulting pass cookie on the scraper
+# side (SCRAPER_SEARCH_4GET_PASS_TOKEN — secret, env only).  4get's API
+# terms forbid intensive scraping: keep the search result cache on and keep
+# request volume low.
+HealthCmd=curl -fsS http://127.0.0.1/ami4get
+HealthInterval=60s
+HealthTimeout=10s
+HealthRetries=3
+HealthStartPeriod=30s
+HealthOnFailure=kill
+
+[Service]
+Restart=always
+RestartSec=10s
+
+[Install]
+WantedBy=default.target

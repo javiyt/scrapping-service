@@ -117,30 +117,41 @@ Useful transcript metrics (same shape): `transcript_requests_total`,
 per-provider `transcript_provider_attempts_total` /
 `transcript_provider_success_total` / `transcript_provider_error_total`.
 
-## External Search Backends: SearXNG and Camofox
+## External Search Backends: SearXNG, Camofox, 4get and DDGS
 
 Search and browser automation are backed by **external** services that are
-deployed independently.  Neither is ever embedded in the scraper image:
+deployed independently, plus one optional in-process provider.  Neither
+external service is ever embedded in the scraper image:
 
 ```text
              scraper-api
-              /           \
-             /             \
-        SearXNG           Camofox
-          :8080             :9377
+             /    |    \
+            /     |     \
+       SearXNG    4get   Camofox
+         :8080    :80    :9377
+
+DDGS runs in-process (optional extra, no service)
 ```
 
 - **SearXNG** — metasearch instance for the provider-agnostic search API
   ([`search.providers.searxng`](https://github.com/javiyt/scrapping-service/blob/main/configs/config.example.yaml)).
+- **4get** — optional privacy-oriented metasearch provider
+  ([`search.providers."4get"`](https://github.com/javiyt/scrapping-service/blob/main/configs/config.example.yaml));
+  deploy a **self-hosted** instance as a separate container and never point
+  production traffic at 4get.ca (its API terms forbid intensive automated
+  use — see [Search Providers](search-providers.md)).
 - **Camofox** — browser REST service powering the Camofox search provider,
   the optional browser fallback (`browser.fallback_backends`), and the
   interactive `/v1/browser` API.
+- **DDGS** — optional in-process provider (no service to deploy): install
+  the `search-ddgs` extra (see "Building the image" below).  Rate-limit
+  prone; use it with the result cache and router fallback enabled.
 - **Botasaurus** remains inside the scraper runtime as the primary browser
   engine; nothing here changes that.
 
-Both backends are optional: with `enabled: false` for each, the service
-runs exactly as the standalone deployment above (plain HTTP + Botasaurus,
-no search).
+All of these backends are optional: with `enabled: false` for each (and the
+DDGS extra not installed), the service runs exactly as the standalone
+deployment above (plain HTTP + Botasaurus, no search).
 
 ### Container networking
 
@@ -150,11 +161,24 @@ Deploy the three containers on a **private bridge network**
 is published on the host; SearXNG and Camofox publish **no** host ports —
 the scraper API is the externally consumed facade.
 
-Copy-ready Quadlet units for all three (plus the shared network and the
-SearXNG `settings.yml`) live in
+Copy-ready Quadlet units for the production components (plus the shared
+network, the SearXNG `settings.yml` and a self-hosted 4get instance) live in
 [`remote/`](https://github.com/javiyt/scrapping-service/tree/main/remote);
 see [`remote/README.md`](https://github.com/javiyt/scrapping-service/blob/main/remote/README.md)
 for the step-by-step host setup.
+
+### Building the image
+
+The production image is built from `requirements.txt` only.  The optional
+DDGS provider library is installed with a build arg:
+
+```bash
+# base image (no DDGS provider)
+podman build -t localhost/scraper-api:latest .
+
+# image with the optional DDGS search provider (pip extra `search-ddgs`)
+podman build --build-arg INSTALL_DDGS=1 -t localhost/scraper-api:latest .
+```
 
 ```bash
 # host: install units + files (see remote/README.md for the full list)
@@ -177,6 +201,29 @@ The complete required settings with environment-variable overrides:
 | `timeout_seconds` | `SCRAPER_SEARCH_SEARXNG_TIMEOUT_SECONDS` | HTTP timeout (1-300 s) |
 | `default_language` | `SCRAPER_SEARCH_SEARXNG_DEFAULT_LANGUAGE` | BCP-47 tag used when a request has none |
 | `config_cache_ttl_seconds` | `SCRAPER_SEARCH_SEARXNG_CONFIG_CACHE_TTL_SECONDS` | `/config` discovery cache TTL |
+
+**4get** — `search.providers."4get"` in the config file, or
+`SCRAPER_SEARCH_4GET_*` environment variables:
+
+| Setting | Env var | Purpose |
+| --- | --- | --- |
+| `enabled` | `SCRAPER_SEARCH_4GET_ENABLED` | Master switch (default `false`) |
+| `base_url` | `SCRAPER_SEARCH_4GET_BASE_URL` | e.g. `http://fourget` (self-hosted instance) |
+| `timeout_seconds` | `SCRAPER_SEARCH_4GET_TIMEOUT_SECONDS` | HTTP timeout |
+| `pass_token` | `SCRAPER_SEARCH_4GET_PASS_TOKEN` | Pass cookie (**secret — env only**) |
+| `scraper` | `SCRAPER_SEARCH_4GET_SCRAPER` | Default engine (instance-defined) |
+| `default_language` | `SCRAPER_SEARCH_4GET_DEFAULT_LANGUAGE` | Sent as `lang` when a request has none |
+| `default_region` | `SCRAPER_SEARCH_4GET_DEFAULT_REGION` | Sent as `country` |
+| `default_nsfw` | `SCRAPER_SEARCH_4GET_DEFAULT_NSFW` | Safe-search default |
+| `health_cache_ttl_seconds` | `SCRAPER_SEARCH_4GET_HEALTH_CACHE_TTL_SECONDS` | `/ami4get` probe cache TTL |
+
+**DDGS** — `search.providers.ddgs` in the config file, or
+`SCRAPER_SEARCH_DDGS_*` environment variables.  No service to deploy, but
+the provider needs the optional library (`INSTALL_DDGS=1` build arg, or
+`pip install '.[search-ddgs]'`); without it the provider registers as
+unavailable.  Key settings: `timeout_seconds`, `proxy` (**secret — env
+only**, may embed credentials), `default_region`, `default_backend`,
+`max_results`, `max_concurrent_searches`.
 
 **Camofox** — top-level `camofox` section (shared by the search provider,
 the browser fallback, and the interactive API), or
@@ -206,7 +253,8 @@ The SearXNG instance itself must allow JSON output (`search.formats:
 check**:
 
 - `checks.search` — search provider availability (SearXNG reachability and
-  `/config` discovery state, Camofox search provider probe).
+  `/config` discovery state, 4get `/ami4get` probe, DDGS library-import
+  check — none of which issue a real search, Camofox search provider probe).
 - `checks.camofox` — the Camofox service's own health probe
   (reachability, pool size, browser connection state) when the `camofox`
   client is enabled; `disabled` otherwise.
@@ -246,11 +294,32 @@ availability.
 - The Camofox *search provider* is unaffected by the browser fallback
   configuration; both ride the same external service.
 
+**4get unavailable**
+
+- `provider: auto` search skips the down instance (the router probes
+  `/ami4get`, cached for `health_cache_ttl_seconds`).
+- A 4get instance demanding a pass cookie (HTTP 429) fails **without
+  fallback** with a clear `no_provider_available` error — fix
+  `SCRAPER_SEARCH_4GET_PASS_TOKEN`; retrying or falling back cannot fix a
+  missing pass.
+- Normal scraping and other search providers are unaffected.
+
+**DDGS blocked / not installed**
+
+- Rate-limit blocks are transient: auto requests fall back to the next
+  healthy provider; explicit `provider: ddgs` requests fail clearly with
+  `search_provider_unavailable` (503).
+- Without the optional library the provider reports `available: false`
+  (`library_importable: false` in `/health/deep` plus the install hint);
+  auto requests skip it without any error.
+
 **Both unavailable**
 
 The service operates as a standalone scraper: plain HTTP + Botasaurus
 scraping works normally; every search request returns a clear
-`no_provider_available` (503) error rather than hanging.
+`no_provider_available` (503) error rather than hanging — unless a stale
+result-cache entry can be served (`search.cache.stale_if_error`, on by
+default, flagged via `metadata.stale`).
 
 ### Secrets
 
