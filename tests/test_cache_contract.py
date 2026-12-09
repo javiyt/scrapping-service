@@ -30,7 +30,7 @@ from app.cache.factory import create_cache
 from app.cache.models import CacheEntry
 
 #: Backends every instance of the contract suite runs against.
-BACKENDS = ["sqlite", "redis", "memory"]
+BACKENDS = ["sqlite", "redis", "memory", "tiered"]
 
 #: Larger than any realistic page, far below the 10 MB service ceiling.
 LARGE_HTML = "<html>" + ("x" * (2 * 1024 * 1024)) + "</html>"
@@ -59,11 +59,12 @@ def _entry(key: str = "k1", url: str = "https://example.com/a", **overrides: Any
 def backend(request: pytest.FixtureRequest, tmp_path, monkeypatch) -> CacheBackend:
     from app.core.config import Settings
 
-    if request.param == "redis":
+    if request.param in ("redis", "tiered"):
         # Hermetic Redis: fakeredis bound to one shared FakeServer so
         # close()/open() keep the data (real-server semantics for the
         # lifecycle tests).  Integration against a real Redis server is
         # covered by the opt-in tests marked SCRAPER_TEST_REDIS_URL.
+        # 'tiered' uses the same fake as its shared L2 layer.
         import fakeredis
 
         from app.cache import redis_cache as redis_cache_module
@@ -80,6 +81,8 @@ def backend(request: pytest.FixtureRequest, tmp_path, monkeypatch) -> CacheBacke
         cache_backend=request.param,
         cache_sqlite_path=str(tmp_path / "cache.db"),
         cache_redis_url="redis://localhost:6379/0",
+        cache_tiered_l1="memory",
+        cache_tiered_l2="redis",
     )
     cache = create_cache(settings)
     try:
