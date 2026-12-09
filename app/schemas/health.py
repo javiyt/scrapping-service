@@ -13,7 +13,7 @@ class HealthResponse(BaseModel):
     service: str = "scraper-api"
     cache_backend: str = Field(
         default="sqlite",
-        description="Configured cache backend name (sqlite|memory|redis). "
+        description="Configured cache backend name (sqlite|memory|redis|tiered). "
         "Configuration only — the endpoint performs no I/O; live backend "
         "status is reported by /health/deep and /ready.",
     )

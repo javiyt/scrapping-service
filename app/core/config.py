@@ -82,6 +82,13 @@ class Settings(BaseSettings):
     cache_redis_max_connections: int = Field(default=50, ge=1, le=1000)
     cache_redis_ssl_cert_reqs: str = "required"  # "required" | "none" (rediss:// only)
 
+    # ---------------------------------------------------------- Cache Tiered
+    cache_tiered_l1: str = "memory"  # L1 layer of the 'tiered' backend
+    cache_tiered_l2: str = "redis"  # L2 layer of the 'tiered' backend
+    cache_l1_ttl_seconds: int = Field(
+        default=30, ge=1, le=3600
+    )  # L1 retention window (latency/consistency dial)
+
     # ------------------------------------------------------------- Cache cleanup
     cache_cleanup_enabled: bool = True
     cache_cleanup_interval_seconds: int = 3600

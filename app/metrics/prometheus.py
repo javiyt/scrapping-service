@@ -307,7 +307,7 @@ class MetricsCollector:
                 "",
                 # Cache result counters, labelled by cache backend.  The
                 # ``backend`` label is the operator-configured backend name
-                # (``sqlite``/``memory``/``redis``) — never user input.
+                # (``sqlite``/``memory``/``redis``/``tiered``) — never user input.
                 # When labelled series exist they replace the plain series
                 # (no double counting).
                 *self._cache_result_lines(

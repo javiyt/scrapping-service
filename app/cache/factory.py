@@ -4,8 +4,9 @@ Maps the ``cache_backend`` setting to a concrete :class:`CacheBackend`
 implementation and fails fast with an actionable message on unknown values
 (startup must not limp along with a backend nobody implemented).
 
-Currently ``sqlite`` (default), ``redis`` (Redis/Valkey, ticket #164) and
-``memory`` (in-process TTL+LRU, ticket #165) are implemented.
+Currently ``sqlite`` (default), ``redis`` (Redis/Valkey, ticket #164),
+``memory`` (in-process TTL+LRU, ticket #165) and ``tiered`` (memory L1 in
+front of a shared L2, ticket #167) are implemented.
 See ADR 0002, ``docs/adr/0002-cache-backends.md``.
 """
 
@@ -16,14 +17,14 @@ from app.cache.sqlite_cache import SqliteCache
 from app.core.config import Settings
 
 #: Backend names understood by :func:`create_cache`.
-SUPPORTED_CACHE_BACKENDS = ("sqlite", "redis", "memory")
+SUPPORTED_CACHE_BACKENDS = ("sqlite", "redis", "memory", "tiered")
 
 
 def cache_backend_label(settings: Settings) -> str:
     """Return the normalised backend name used as the ``backend`` metric label.
 
     The label is the operator-configured backend (``sqlite``/``redis``/
-    ``memory``) — a bounded set, safe for Prometheus labels.  Used by the
+    ``memory``/``tiered``) — a bounded set, safe for Prometheus labels.  Used by the
     API layer and the search/transcript cache wrappers so cache metrics
     reflect the active backend (ticket #168).
     """
@@ -67,6 +68,43 @@ def create_cache(settings: Settings) -> CacheBackend:
         memory_cache: CacheBackend = MemoryCache(settings)
         memory_cache.open()
         return memory_cache
+
+    if name == "tiered":
+        from app.cache.memory_cache import MemoryCache
+        from app.cache.tiered_cache import TieredCache
+
+        l1_name = (settings.cache_tiered_l1 or "memory").strip().lower()
+        l2_name = (settings.cache_tiered_l2 or "redis").strip().lower()
+
+        if l1_name != "memory":
+            raise UnsupportedCacheBackendError(
+                f"Unsupported tiered L1 backend {settings.cache_tiered_l1!r}. "
+                "Only 'memory' is implemented for the L1 layer; "
+                "set SCRAPER_CACHE_TIERED_L1=memory."
+            )
+        if l2_name == "postgres":
+            raise UnsupportedCacheBackendError(
+                "Tiered L2 'postgres' is not implemented yet (issue #166, deferred "
+                "by ADR 0002); set SCRAPER_CACHE_TIERED_L2=redis."
+            )
+        if l2_name != "redis":
+            raise UnsupportedCacheBackendError(
+                f"Unsupported tiered L2 backend {settings.cache_tiered_l2!r}. "
+                "Supported L2 backends: 'redis' ('postgres' is deferred, issue #166). "
+                "Set SCRAPER_CACHE_TIERED_L2=redis."
+            )
+
+        # Lazy import: the redis package is an optional extra.
+        from app.cache.redis_cache import RedisCache
+
+        l2: CacheBackend = RedisCache(settings)
+        tiered: CacheBackend = TieredCache(
+            l1=MemoryCache(settings),
+            l2=l2,
+            l1_ttl_seconds=settings.cache_l1_ttl_seconds,
+        )
+        tiered.open()
+        return tiered
 
     raise UnsupportedCacheBackendError(
         f"Unknown cache_backend {settings.cache_backend!r}. "

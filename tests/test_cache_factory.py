@@ -116,7 +116,7 @@ class TestUnsupportedBackend:
         assert issubclass(UnsupportedCacheBackendError, ValueError)
 
     def test_supported_backends_list(self) -> None:
-        assert SUPPORTED_CACHE_BACKENDS == ("sqlite", "redis", "memory")
+        assert SUPPORTED_CACHE_BACKENDS == ("sqlite", "redis", "memory", "tiered")
 
     def test_memory_backend_is_created_and_opened(self) -> None:
         cache = create_cache(_settings(cache_backend="memory"))
@@ -147,6 +147,56 @@ class TestUnsupportedBackend:
             assert got.url == entry.url
         finally:
             cache.close()
+
+
+class TestTieredBackend:
+    """Tiered composition (ticket #167): memory L1 + shared L2."""
+
+    def test_tiered_backend_is_created_and_opened(self, monkeypatch) -> None:
+        import fakeredis
+
+        from app.cache import redis_cache as redis_cache_module
+        from app.cache.tiered_cache import TieredCache
+
+        monkeypatch.setattr(
+            redis_cache_module,
+            "build_client",
+            lambda settings: fakeredis.FakeStrictRedis(),
+        )
+        cache = create_cache(
+            _settings(
+                cache_backend="tiered",
+                cache_tiered_l1="memory",
+                cache_tiered_l2="redis",
+                cache_l1_ttl_seconds=15,
+            )
+        )
+        try:
+            assert isinstance(cache, TieredCache)
+            health = cache.health()
+            assert health["backend"] == "tiered"
+            assert health["status"] == "ok"
+            entry = _entry()
+            cache.set(entry)
+            got = cache.get(entry.cache_key)
+            assert got is not None
+            assert got.html == entry.html
+        finally:
+            cache.close()
+
+    def test_postgres_l2_fails_fast_with_actionable_message(self) -> None:
+        settings = _settings(cache_backend="tiered", cache_tiered_l2="postgres")
+        with pytest.raises(UnsupportedCacheBackendError) as excinfo:
+            create_cache(settings)
+        message = str(excinfo.value)
+        assert "postgres" in message
+        assert "SCRAPER_CACHE_TIERED_L2" in message
+
+    def test_unknown_l1_fails_fast(self) -> None:
+        settings = _settings(cache_backend="tiered", cache_tiered_l1="redis")
+        with pytest.raises(UnsupportedCacheBackendError) as excinfo:
+            create_cache(settings)
+        assert "SCRAPER_CACHE_TIERED_L1" in str(excinfo.value)
 
 
 def _entry():
