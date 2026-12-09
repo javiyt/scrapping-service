@@ -3,7 +3,7 @@
 The service owns the search contract (see :mod:`app.search`); this package
 holds concrete backends that adapt to it.  :func:`build_search_providers`
 constructs the configured, enabled providers from application settings —
-currently SearXNG, Camofox and 4get.
+currently SearXNG, Camofox, 4get and DDGS.
 """
 
 from app.core.config import Settings
@@ -13,12 +13,15 @@ from app.search.providers.camofox import (
     CamofoxSearchProvider,
     resolve_camofox_client,
 )
+from app.search.providers.ddgs import DdgsConfig, DdgsProvider
 from app.search.providers.fourget import FourgetConfig, FourgetProvider
 from app.search.providers.searxng import SearxngConfig, SearxngProvider
 
 __all__ = [
     "CamofoxSearchConfig",
     "CamofoxSearchProvider",
+    "DdgsConfig",
+    "DdgsProvider",
     "FourgetConfig",
     "FourgetProvider",
     "SearxngConfig",
@@ -56,5 +59,12 @@ def build_search_providers(settings: Settings) -> list[SearchProvider]:
     fourget_config = FourgetConfig.from_settings(settings)
     if fourget_config.enabled:
         providers.append(FourgetProvider(fourget_config))
+
+    ddgs_config = DdgsConfig.from_settings(settings)
+    if ddgs_config.enabled:
+        # The ddgs library is an optional dependency: when it is missing the
+        # provider is still registered but reports available=false with a
+        # clear reason, so the service boots and other providers work.
+        providers.append(DdgsProvider(ddgs_config))
 
     return providers

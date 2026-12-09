@@ -27,6 +27,7 @@ dependencies = [
 
 [project.optional-dependencies]
 mcp = ["mcp>=2.3.0,<3"]
+search-ddgs = ["ddgs>=9.16.1,<10"]
 
 [project.scripts]
 scrapping-service = "app.run:main"
