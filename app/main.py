@@ -29,6 +29,7 @@ from app.scraper.browser_pool import BrowserFetcherPool
 from app.scrapling import build_scrapling_client
 from app.search import build_search_cache, build_search_router
 from app.transcript import build_transcript_cache, build_transcript_router
+from app.version import __version__
 
 logger = logging.getLogger("scraper-api")
 OPENAPI_YAML_PATH = Path(__file__).resolve().parents[1] / "openapi.yaml"
@@ -56,7 +57,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # ---- startup
     settings = get_settings()
     setup_logging(settings.log_level)
-    logger.info("Starting scraper-api v1.0.0")
+    logger.info("Starting scraper-api v%s", __version__)
     logger.info("Config path: %s", settings.config_path)
     logger.info("Cache path: %s", settings.cache_sqlite_path)
 
@@ -337,7 +338,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
 app = FastAPI(
     title="Scraper API",
     description="Containerized scraping microservice — fetch rendered HTML from URLs.",
-    version="1.0.0",
+    version=__version__,
     lifespan=lifespan,
 )
 

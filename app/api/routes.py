@@ -67,6 +67,7 @@ from app.scraper.response_processing import format_scrape_content, process_scrap
 from app.scraper.service import ScraperService
 from app.search import SearchCache, SearchCapabilities
 from app.transcript.cache import TranscriptCache
+from app.version import __version__
 
 logger = logging.getLogger("scraper-api.routes")
 
@@ -476,8 +477,7 @@ async def readiness(
     else:
         checks["scrapling"] = str(scrapling_status)
 
-    # Scraper version info could be added here.
-    checks["version"] = "1.0.0"
+    checks["version"] = __version__
 
     if not ok or degraded:
         return ReadinessResponse(status="degraded", checks=checks)
