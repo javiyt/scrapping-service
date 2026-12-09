@@ -13,4 +13,4 @@ beautifulsoup4>=4.15.0
 lxml>=6.2.1,<7
 markdownify==1.2.4
 yt-dlp==2026.11.23
-youtube-transcript-api>=1.2.5,<2.0.0
+youtube-transcript-api>=1.2.6,<2.0.0
