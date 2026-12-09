@@ -9,6 +9,7 @@ An ADR documents a significant design decision, including the context, options c
 | # | Title | Date | Status |
 |---|-------|------|--------|
 | 0001 | Plugin Model | 2026-11-05 | Accepted |
+| 0002 | Cache Backends | 2026-12-09 | Accepted |
 
 ## Template
 
