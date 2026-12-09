@@ -67,4 +67,4 @@ docker run -d \
 
 For the full production topology with external SearXNG and Camofox services
 (shared private network, Quadlet units, degraded behavior), see
-[Deployment](deployment.md#external-search-backends-searxng-and-camofox).
+[Deployment](deployment.md#external-search-backends-searxng-camofox-4get-and-ddgs).

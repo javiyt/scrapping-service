@@ -206,8 +206,13 @@ search:
   #                     warning.
   #   probe_timeout_seconds: bound for the capabilities/health probe.
   default_provider: auto
+  # Suggested routing priority: SearXNG first (self-hosted, no third-party
+  # rate limits), then DDGS and 4get (both rate-limit-prone — keep the
+  # result cache on), then Camofox last (browser-backed, most expensive).
   provider_order:
     - searxng
+    - ddgs
+    - 4get
     - camofox
   probe_timeout_seconds: 10
   # Result cache (provider-agnostic — sits above the providers, shared by
@@ -266,6 +271,32 @@ search:
       default_region: null            # e.g. us (sent as `country`)
       default_nsfw: false             # nsfw=1 at the moderate safe-search level
       health_cache_ttl_seconds: 300   # /ami4get probe cache TTL (0 = re-probe each time)
+    ddgs:
+      # DDGS (duckduckgo_search library) — scrapes DuckDuckGo and other
+      # engines in-process (no self-hosted instance needed). Disabled by
+      # default: DDGS relies on unofficial scraping of third-party engines
+      # and is prone to rate limits/blocks under sustained load — keep the
+      # result cache on (generous default_ttl_seconds recommended) and let
+      # the router fall back to another provider when DDGS blocks. The
+      # optional library is NOT installed by default; install the extra
+      # (`pip install '.[search-ddgs]'` or build with INSTALL_DDGS=1) or
+      # the provider stays unavailable.
+      # Environment variable overrides: SCRAPER_SEARCH_DDGS_ENABLED,
+      # SCRAPER_SEARCH_DDGS_TIMEOUT_SECONDS, SCRAPER_SEARCH_DDGS_PROXY,
+      # SCRAPER_SEARCH_DDGS_DEFAULT_REGION, SCRAPER_SEARCH_DDGS_DEFAULT_BACKEND,
+      # SCRAPER_SEARCH_DDGS_MAX_RESULTS, SCRAPER_SEARCH_DDGS_VERIFY,
+      # SCRAPER_SEARCH_DDGS_MAX_CONCURRENT_SEARCHES
+      enabled: false
+      timeout_seconds: 10
+      proxy: null                     # e.g. http://user:pass@host:port — secret,
+                                      # never a literal (use ${SCRAPER_DDGS_PROXY})
+      default_region: us-en           # safe-search weight is fixed (moderate)
+      default_backend: auto           # e.g. duckduckgo, brave, bing, google, ...,
+                                      # or "auto"; validated against the live ddgs
+                                      # engine list when the search runs
+      max_results: 25                 # default result cap per search (1-100)
+      verify: true                    # TLS verification for DDGS scraping
+      max_concurrent_searches: 4      # in-process concurrency cap (rate-limit guard)
 
 # ------------------------------------------------------------------ Camofox
 # Reusable client for the external Camofox browser REST service
