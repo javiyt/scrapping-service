@@ -46,9 +46,7 @@ class TestLiveDDGS:
             provider = DdgsProvider(DdgsConfig(enabled=True))
             caps = await provider.capabilities()
             assert caps.available, "the ddgs library is not installed in this environment"
-            response = await provider.search(
-                SearchQuery(query="Miami Dolphins", limit=3)
-            )
+            response = await provider.search(SearchQuery(query="Miami Dolphins", limit=3))
             assert response.metadata.provider == "ddgs"
             assert response.results, "live DDGS returned no results (rate-limited? retry later)"
 
@@ -76,9 +74,7 @@ class TestLiveFourget:
             provider = FourgetProvider(config)
             caps = await provider.capabilities()
             assert caps.available, f"4get instance not reachable: {config.base_url}"
-            response = await provider.search(
-                SearchQuery(query="Miami Dolphins", limit=3)
-            )
+            response = await provider.search(SearchQuery(query="Miami Dolphins", limit=3))
             assert response.metadata.provider == "4get"
             assert response.results, "live 4get returned no results"
 
