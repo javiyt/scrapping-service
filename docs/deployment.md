@@ -292,6 +292,37 @@ The SearXNG instance itself must allow JSON output (`search.formats:
 [html, json]` in its `settings.yml` — a ready template ships in
 [`remote/config/`](https://github.com/javiyt/scrapping-service/tree/main/remote/config)).
 
+**Scrapling** — optional Cloudflare-capable browser fallback
+(`SCRAPER_SCRAPLING_*` environment variables; no YAML section).  Run the
+official MCP server as a sibling container on the private bridge network
+(`http://scrapling:8000`, no host port):
+
+```yaml
+services:
+  scrapling:
+    image: ghcr.io/d4vinci/scrapling:latest
+    command: ["mcp", "--http", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      # Server-side auth token for the MCP HTTP transport (the server
+      # refuses to serve HTTP without it) — same value as the client side.
+      SCRAPLING_MCP_AUTH_TOKEN: ${SCRAPLING_MCP_AUTH_TOKEN}
+    restart: unless-stopped
+```
+
+| Setting | Env var | Purpose |
+| --- | --- | --- |
+| `scrapling_enabled` | `SCRAPER_SCRAPLING_ENABLED` | Master switch (default `false`) |
+| `scrapling_base_url` | `SCRAPER_SCRAPLING_BASE_URL` | e.g. `http://scrapling:8000` |
+| `scrapling_auth_token` | `SCRAPER_SCRAPLING_AUTH_TOKEN` | Bearer token (**secret — env only**) |
+| `scrapling_timeout_seconds` | `SCRAPER_SCRAPLING_TIMEOUT_SECONDS` | Client request timeout |
+| `scrapling_page_timeout_ms` | `SCRAPER_SCRAPLING_PAGE_TIMEOUT_MS` | Default page timeout (ms) |
+| `scrapling_solve_cloudflare` | `SCRAPER_SCRAPLING_SOLVE_CLOUDFLARE` | Cloudflare solving by default |
+| `scrapling_max_concurrency` | `SCRAPER_SCRAPLING_MAX_CONCURRENCY` | Client connection pool size |
+
+Enable it in the chain with
+`SCRAPER_BROWSER_FALLBACK_BACKENDS='["camofox","scrapling"]'`.  Full
+details: [Scrapling backend](scrapling.md).
+
 ### Health
 
 `/health/deep` reports each external dependency **without failing the
@@ -303,6 +334,10 @@ check**:
 - `checks.camofox` — the Camofox service's own health probe
   (reachability, pool size, browser connection state) when the `camofox`
   client is enabled; `disabled` otherwise.
+- `checks.scrapling` — the Scrapling MCP service's reachability (a single
+  MCP `initialize` handshake — no URL fetched) when the `scrapling`
+  settings are enabled; `disabled` otherwise.  An outage is **degraded,
+  not unready**: the restart policy never depends on it.
 - Botasaurus runs in-process; browser problems surface through the
   scrape-error trend check instead of a dependency probe.
 
@@ -338,6 +373,16 @@ availability.
   (503) with the failure reason — sessions close cleanly.
 - The Camofox *search provider* is unaffected by the browser fallback
   configuration; both ride the same external service.
+
+**Scrapling unavailable**
+
+- HTTP scraping and every other backend are unaffected; the fallback chain
+  simply has one less option (`browser.fallback_backends:
+  ["camofox","scrapling"]` behaves like `["camofox"]`).
+- A request explicitly naming `browser_backend: "scrapling"` fails with the
+  mapped Scrapling error (503/504) — no silent downgrade.
+- `/health/deep` reports `checks.scrapling: unreachable` and the overall
+  status is `degraded`; `/ready` still passes.
 
 **4get unavailable**
 

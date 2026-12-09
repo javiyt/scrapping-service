@@ -24,6 +24,7 @@ nav:
   - Configuration: configuration.md
   - Cache Backends: cache.md
   - Browser Blocking & Capture: browser-blocking.md
+  - Scrapling Backend: scrapling.md
   - Search Providers: search-providers.md
   - Transcripts: transcripts.md
   - Plugins: plugins.md

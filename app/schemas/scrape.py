@@ -518,6 +518,17 @@ class ScrapeRequest(BaseModel):
         ),
     )
 
+    browser_backend: str | None = Field(
+        default=None,
+        pattern=r"^(botasaurus|camofox|scrapling)$",
+        description=(
+            "Explicit browser backend for browser-mode fetches (ticket #184). "
+            "When unset, the configured primary/fallback chain is used. "
+            "Requests naming a backend that is not configured on this server fail "
+            "with a validation error. Folded into the cache key."
+        ),
+    )
+
     scroll: ScrollConfig = Field(default_factory=ScrollConfig)
 
     block: BlockConfig = Field(
@@ -587,6 +598,11 @@ class BatchItem(BaseModel):
             "When unset, plain httpx is used. If curl_cffi is unavailable, the fetch falls back "
             "to plain httpx regardless of this setting."
         ),
+    )
+    browser_backend: str | None = Field(
+        default=None,
+        pattern=r"^(botasaurus|camofox|scrapling)$",
+        description="Explicit browser backend for browser-mode fetches (ticket #184).",
     )
     scroll: ScrollConfig = Field(default_factory=ScrollConfig)
     debug: DebugConfig = Field(default_factory=DebugConfig)

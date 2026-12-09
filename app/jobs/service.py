@@ -25,6 +25,7 @@ from app.scraper.browser_pool import BrowserFetcherPool
 from app.scraper.crawler import Crawler
 from app.scraper.response_processing import format_scrape_content, process_scrape_response
 from app.scraper.service import ScraperService
+from app.scrapling.client import ScraplingClient
 
 logger = logging.getLogger("scraper-api.jobs")
 
@@ -51,6 +52,7 @@ class JobService:
         metrics: MetricsCollector,
         browser_fetcher_pool: BrowserFetcherPool | None = None,
         camofox_client: CamofoxClient | None = None,
+        scrapling_client: ScraplingClient | None = None,
     ) -> None:
         self._scraper = scraper
         self._settings = settings
@@ -58,6 +60,7 @@ class JobService:
         self._metrics = metrics
         self._browser_fetcher_pool = browser_fetcher_pool
         self._camofox_client = camofox_client
+        self._scrapling_client = scrapling_client
 
         # In-memory store: job_id → Job
         self._jobs: dict[str, Job] = {}
@@ -214,6 +217,7 @@ class JobService:
                 cache=self._cache,
                 browser_fetcher_pool=self._browser_fetcher_pool,
                 camofox_client=self._camofox_client,
+                scrapling_client=self._scrapling_client,
             )
 
         # Resolve effective settings from the stored profile name.
@@ -229,6 +233,7 @@ class JobService:
             cache=self._cache,
             browser_fetcher_pool=self._browser_fetcher_pool,
             camofox_client=self._camofox_client,
+            scrapling_client=self._scrapling_client,
         )
 
     @staticmethod

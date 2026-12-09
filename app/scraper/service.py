@@ -19,6 +19,7 @@ from app.core.errors import (
     ScraperError,
     SecurityError,
     TimeoutError,
+    ValidationError,
 )
 from app.core.security import (
     compute_domain,
@@ -29,6 +30,7 @@ from app.metrics.prometheus import get_metrics
 from app.scraper.browser_backend import BrowserBackend
 from app.scraper.browser_backends import BrowserBackendOrchestrator, build_botasaurus_backend
 from app.scraper.browser_backends.camofox import build_camofox_backend
+from app.scraper.browser_backends.scrapling import build_scrapling_backend
 from app.scraper.browser_fetcher import BrowserFetcher
 from app.scraper.browser_pool import BrowserFetcherPool
 from app.scraper.cookies import cookies_for_url, parse_cookie_config
@@ -42,6 +44,7 @@ from app.scraper.network_policy import (
     parse_request_policy,
 )
 from app.scraper.normalizer import make_cache_key
+from app.scrapling.client import ScraplingClient
 
 logger = logging.getLogger("scraper-api.service")
 
@@ -91,11 +94,13 @@ class ScraperService:
         cache: CacheBackend,
         browser_fetcher_pool: BrowserFetcherPool | None = None,
         camofox_client: CamofoxClient | None = None,
+        scrapling_client: ScraplingClient | None = None,
     ) -> None:
         self.settings = settings
         self.cache = cache
         self._browser_fetcher_pool = browser_fetcher_pool
         self._camofox_client = camofox_client
+        self._scrapling_client = scrapling_client
 
         # Resolve global proxy URL.
         self._proxy_url: str | None = None
@@ -199,15 +204,16 @@ class ScraperService:
     def browser_backend(self) -> BrowserBackend:
         """The backend the scraper service uses for all browser fetching.
 
-        * When an external :class:`BrowserBackend` (typically the
-          :class:`BrowserBackendOrchestrator`) is injected, it is used directly.
-        * Otherwise a Botasaurus backend is built from the shared pool (the
-          pool owns the expensive driver) or constructed directly.
+            * When an external :class:`BrowserBackend` (typically the
+              :class:`BrowserBackendOrchestrator`) is injected, it is used directly.
+            * Otherwise a Botasaurus backend is built from the shared pool (the
+              pool owns the expensive driver) or constructed directly.
 
-        Botasaurus is always the *primary* backend; the Camofox backend is an
-        optional fallback that is only constructed when a Camofox client is
-        available (i.e. the ``camofox`` section is enabled).  When no Camofox
-        client is configured the orchestrator is not created and the service
+        BrowserBotasaurus is always the *primary* backend; the Camofox and
+        Scrapling (ticket #184) backends are optional fallbacks that only
+        participate when they are listed in ``browser_fallback_backends`` *and*
+        available (a Camofox client / enabled Scrapling settings).  When no
+        fallback is configured the orchestrator is not created and the service
         uses the primary Botasaurus backend directly (fully backward
         compatible).
         """
@@ -232,15 +238,27 @@ class ScraperService:
         else:
             primary = build_botasaurus_backend(self._browser_fetcher_args)
 
-        # Fallback backends come from the bounded, operator-configured set.
-        # Camofox only participates when it is *both* listed in the fallback
-        # set *and* a client is available.  Botasaurus can never be a fallback
-        # (it is the primary).
+        # Fallback backends come from the bounded, operator-configured set —
+        # tried in list order (e.g. ``["camofox", "scrapling"]`` gives
+        # botasaurus -> camofox -> scrapling).  Camofox only participates when
+        # it is *both* listed and a client is available; Scrapling (ticket
+        # #184) participates when it is listed and either a shared client was
+        # injected or the settings enable it.  Botasaurus can never be a
+        # fallback (it is the primary).
         fallback_names = list(self.settings.browser_fallback_backends or [])
-        if "camofox" in fallback_names and self._camofox_client is not None:
-            fallbacks = [build_camofox_backend(self.settings, client=self._camofox_client)]
-        else:
-            fallbacks = []
+        fallbacks: list[BrowserBackend] = []
+        for name in fallback_names:
+            if name == "camofox" and self._camofox_client is not None:
+                fallbacks.append(build_camofox_backend(self.settings, client=self._camofox_client))
+            elif name == "scrapling":
+                scrapling = build_scrapling_backend(self.settings, client=self._scrapling_client)
+                if scrapling is not None:
+                    fallbacks.append(scrapling)
+                else:
+                    logger.warning(
+                        "'scrapling' is listed in browser_fallback_backends but is "
+                        "not configured (SCRAPER_SCRAPLING_ENABLED/base_url); skipping it"
+                    )
 
         backends = ([primary] if primary is not None else []) + fallbacks
         if not backends:
@@ -314,6 +332,7 @@ class ScraperService:
         impersonate: str | None = None,
         block_config: dict[str, Any] | None = None,
         capture_config: dict[str, Any] | None = None,
+        browser_backend: str | None = None,
     ) -> dict[str, Any]:
         """Scrape a single URL and return the result dictionary.
 
@@ -342,6 +361,12 @@ class ScraperService:
                 (``capture_requests``, ``url_contains``, ``max_entries``, …).
                 Both are folded into the cache key so requests with different
                 options never share an entry.
+            browser_backend: Explicit browser backend selection for browser
+                fetches (``botasaurus`` / ``camofox`` / ``scrapling`` —
+                ticket #184).  When unset the configured fallback chain is
+                used.  Raises :class:`ValidationError` when the named backend
+                is not configured on this server.  Folded into the cache key
+                so different backends never share an entry.
 
         Returns:
             Dict ready for JSON serialisation.  Browser results may carry
@@ -380,7 +405,7 @@ class ScraperService:
             request_cookies,
             extra_headers,
             impersonate=impersonate,
-            fetch_options=self._fetch_options_fingerprint(policy, capture),
+            fetch_options=self._fetch_options_fingerprint(policy, capture, browser_backend),
         )
         cached: Any = None
 
@@ -442,6 +467,7 @@ class ScraperService:
                     extra_headers=extra_headers,
                     block_config=block_config,
                     capture_config=capture_config,
+                    browser_backend=browser_backend,
                 )
             else:  # auto
                 # Try HTTP first (plain or impersonated based on effective_impersonate)
@@ -493,6 +519,7 @@ class ScraperService:
                                         extra_headers=extra_headers,
                                         block_config=block_config,
                                         capture_config=capture_config,
+                                        browser_backend=browser_backend,
                                     )
                             except (HttpError, TimeoutError, ImportError) as inner_exc:
                                 logger.info(
@@ -513,6 +540,7 @@ class ScraperService:
                                     extra_headers=extra_headers,
                                     block_config=block_config,
                                     capture_config=capture_config,
+                                    browser_backend=browser_backend,
                                 )
                         else:
                             logger.info(
@@ -530,6 +558,7 @@ class ScraperService:
                                 extra_headers=extra_headers,
                                 block_config=block_config,
                                 capture_config=capture_config,
+                                browser_backend=browser_backend,
                             )
                         used_mode = "browser"
                     else:
@@ -549,6 +578,7 @@ class ScraperService:
                             extra_headers=extra_headers,
                             block_config=block_config,
                             capture_config=capture_config,
+                            browser_backend=browser_backend,
                         )
                         used_mode = "browser"
                     except (BrowserError, ImportError) as browser_exc:
@@ -686,6 +716,7 @@ class ScraperService:
         extra_headers: dict[str, str] | None = None,
         block_config: dict[str, Any] | None = None,
         capture_config: dict[str, Any] | None = None,
+        browser_backend: str | None = None,
     ) -> FetchResult:
         screenshot_path: str | None = None
         if debug_config.get("screenshot", False):
@@ -703,7 +734,8 @@ class ScraperService:
         if capture.is_active:
             get_metrics().inc("browser_network_capture_total", backend=self._browser_backend_name())
 
-        return await self.browser_backend.fetch(
+        backend = self._resolve_browser_backend(browser_backend)
+        return await backend.fetch(
             url=url,
             timeout_seconds=timeout,
             wait_until=wait_until,
@@ -733,15 +765,18 @@ class ScraperService:
         return blocklist
 
     @staticmethod
-    def _fetch_options_fingerprint(policy, capture) -> dict[str, Any] | None:
-        """Fold the blocking/capture options into the cache-key material.
+    def _fetch_options_fingerprint(
+        policy, capture, browser_backend: str | None = None
+    ) -> dict[str, Any] | None:
+        """Fold the blocking/capture/backend options into the cache-key material.
 
-        Requests with different blocking or capture behaviour must never
-        share a cache entry (blocked vs unblocked HTML differ; capture is a
-        per-fetch observation).  Returns ``None`` when nothing is active so
-        plain requests hash exactly as before.
+        Requests with different blocking, capture, or explicit backend
+        behaviour must never share a cache entry (blocked vs unblocked and
+        per-backend rendered HTML differ; capture is a per-fetch
+        observation).  Returns ``None`` when nothing is active so plain
+        requests hash exactly as before.
         """
-        if not policy.is_active and not capture.is_active:
+        if not policy.is_active and not capture.is_active and browser_backend is None:
             return None
         return {
             "block_ads": policy.block_ads,
@@ -752,6 +787,7 @@ class ScraperService:
             "capture_resource_types": sorted(capture.resource_types),
             "capture_max_entries": capture.max_entries,
             "capture_max_body_bytes": capture.max_body_bytes,
+            "browser_backend": browser_backend,
         }
 
     def _browser_backend_name(self) -> str:
@@ -759,6 +795,26 @@ class ScraperService:
             return self.browser_backend.name
         except Exception:  # noqa: BLE001 - metric labels must never break a scrape
             return "browser"
+
+    def _resolve_browser_backend(self, name: str | None) -> BrowserBackend:
+        """Resolve the backend for a browser fetch.
+
+        ``None`` → the configured chain (primary + ordered fallbacks).  A
+        name → the configured backend with that name (explicit per-request
+        selection, ticket #184); an unknown or unconfigured backend is a
+        client error (:class:`ValidationError`), never a silent downgrade.
+        """
+        backend = self.browser_backend
+        if name is None:
+            return backend
+        candidates = list(getattr(backend, "backends", None) or [backend])
+        for candidate in candidates:
+            if candidate.name == name:
+                return candidate
+        raise ValidationError(
+            f"Browser backend '{name}' is not configured on this server "
+            "(available: " + ", ".join(candidate.name for candidate in candidates) + ")"
+        )
 
     def _looks_blocked(self, result: FetchResult) -> bool:
         """Return ``True`` if the result looks like a block page or empty response."""

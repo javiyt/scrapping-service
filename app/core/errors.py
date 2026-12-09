@@ -257,6 +257,49 @@ class CamofoxNavigationError(CamofoxError):
     _error_type = "camofox_navigation_failed"
 
 
+class ScraplingError(ScraperError):
+    """Base exception for the external Scrapling MCP client.
+
+    All Scrapling-specific failures are translated into this family so that
+    application code never handles raw upstream exceptions, MCP payloads, or
+    JSON-RPC error objects.  Public messages are safe to render: they never
+    contain the configured auth token, the service URL, or upstream response
+    bodies (those are logged instead).
+    """
+
+    _error_type: str = "scrapling_error"
+    _status_code: int = 502
+
+    def __init__(self, message: str, details: dict[str, Any] | None = None) -> None:
+        super().__init__(self._error_type, message, details, self._status_code)
+
+
+class ScraplingUnavailableError(ScraplingError):
+    """The Scrapling service is unreachable or returned a server error."""
+
+    _error_type = "scrapling_unavailable"
+    _status_code = 503
+
+
+class ScraplingTimeoutError(ScraplingError):
+    """A Scrapling request did not complete within the allowed time."""
+
+    _error_type = "scrapling_timeout"
+    _status_code = 504
+
+
+class ScraplingAuthError(ScraplingError):
+    """Scrapling rejected the configured auth token (HTTP 401/403)."""
+
+    _error_type = "scrapling_auth_failed"
+
+
+class ScraplingInvalidResponseError(ScraplingError):
+    """Scrapling returned a payload that cannot be parsed into project types."""
+
+    _error_type = "scrapling_invalid_response"
+
+
 class BrowserSessionError(ScraperError):
     """The requested interactive browser session does not exist.
 

@@ -140,6 +140,44 @@ class Settings(BaseSettings):
     browser_primary_backend: str = Field(default="botasaurus")
     browser_fallback_backends: list[str] = Field(default_factory=list)
     browser_max_pool_size: int = Field(default=1, ge=1)
+
+    # ------------------------------------------------------------- Scrapling
+    # External Scrapling MCP service (ticket #184) — an optional browser
+    # fallback backend with Cloudflare-bypass capability.  Scrapling is an
+    # *external* service (official ``pyd4vinci/scrapling`` image, MCP server
+    # over Streamable HTTP); nothing is launched here, only an HTTP client.
+    # Env overrides: SCRAPER_SCRAPLING_ENABLED, SCRAPER_SCRAPLING_BASE_URL,
+    # SCRAPER_SCRAPLING_AUTH_TOKEN, SCRAPER_SCRAPLING_TIMEOUT_SECONDS,
+    # SCRAPER_SCRAPLING_PAGE_TIMEOUT_MS, SCRAPER_SCRAPLING_SOLVE_CLOUDFLARE,
+    # SCRAPER_SCRAPLING_MAX_CONCURRENCY.
+    scrapling_enabled: bool = False
+    scrapling_base_url: str | None = Field(
+        default=None,
+        description="Scrapling MCP base URL, e.g. http://scrapling:8000.",
+    )
+    scrapling_auth_token: str | None = Field(
+        default=None,
+        description=(
+            "Bearer token for the Scrapling MCP HTTP transport "
+            "(SCRAPLING_MCP_AUTH_TOKEN on the server). Never logged."
+        ),
+    )
+    scrapling_timeout_seconds: float = Field(
+        default=120.0, gt=0, le=3600, description="Per-request client timeout for Scrapling."
+    )
+    scrapling_page_timeout_ms: int = Field(
+        default=30000,
+        ge=1000,
+        le=300000,
+        description="Default browser navigation/operation timeout (ms) handed to Scrapling.",
+    )
+    scrapling_solve_cloudflare: bool = Field(
+        default=False,
+        description="Attempt Scrapling's Cloudflare Turnstile/interstitial solving by default.",
+    )
+    scrapling_max_concurrency: int = Field(
+        default=5, ge=1, le=100, description="Max concurrent Scrapling requests (connection cap)."
+    )
     # Optional replacement for the bundled ad/tracker blocklist used by
     # `block_ads` (ticket #183).  One domain per line; subdomains included.
     # The env override SCRAPER_BROWSER_AD_BLOCKLIST_PATH wins.
