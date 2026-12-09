@@ -41,6 +41,36 @@ For a release tag:
 ./scripts/deploy.sh javiyt@raspberry5 --tag v1.1.0 --with-env
 ```
 
+## Redis/Valkey Cache Backend
+
+Set `SCRAPER_CACHE_BACKEND=redis` to share one cache across replicas and keep
+entries across container restarts without a local volume. The backend is
+Redis-protocol compatible with **Valkey**; the service uses the redis-py
+client for both.
+
+Build the image with the client included:
+
+```bash
+podman build --build-arg INSTALL_REDIS=1 .
+```
+
+Server-side requirements and recommendations:
+
+- **Eviction policy**: the app never trims by row/size caps in Redis —
+  configure `maxmemory-policy allkeys-lru` (or `volatile-ttl`) on the server.
+- **TTLs**: entries get a hard TTL of `cache_default_ttl` +
+  `cache_delete_expired_after_seconds` (grace window), so stale-if-error keeps
+  working while Redis itself reclaims memory.
+- **Outages are best effort**: cache errors become misses (counted in
+  `cache_backend_errors_total{backend="redis"}`); a circuit breaker skips a
+  dead server for 15 s. The service stays ready; no scrape/search request
+  fails because of the cache.
+- `purge(domain)` uses per-domain index sets — no blocking `KEYS` scans.
+
+Credentials: put the password in the URL (`redis://:secret@host:6379/0`) and
+source it from the environment (`SCRAPER_CACHE_REDIS_URL=${...}`); the URL is
+masked (credentials redacted) in logs and `health()` output.
+
 ## MCP Adapter Image
 
 The Dockerfile has a companion `mcp` target that runs **only** the MCP

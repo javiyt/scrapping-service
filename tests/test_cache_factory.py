@@ -97,7 +97,7 @@ class TestNoDirectSqliteImports:
 
 
 class TestUnsupportedBackend:
-    @pytest.mark.parametrize("name", ["redis", "memory", "postgres", "memcached", "diskcache"])
+    @pytest.mark.parametrize("name", ["memory", "postgres", "memcached", "diskcache"])
     def test_unknown_backend_fails_fast_with_actionable_message(self, name: str, tmp_path) -> None:
         settings = _settings(
             cache_backend=name,
@@ -116,4 +116,47 @@ class TestUnsupportedBackend:
         assert issubclass(UnsupportedCacheBackendError, ValueError)
 
     def test_supported_backends_list(self) -> None:
-        assert SUPPORTED_CACHE_BACKENDS == ("sqlite",)
+        assert SUPPORTED_CACHE_BACKENDS == ("sqlite", "redis")
+
+    def test_redis_backend_is_created_and_opened(self, monkeypatch) -> None:
+        import fakeredis
+
+        from app.cache import redis_cache as redis_cache_module
+
+        monkeypatch.setattr(
+            redis_cache_module,
+            "build_client",
+            lambda settings: fakeredis.FakeStrictRedis(),
+        )
+        cache = create_cache(_settings(cache_backend="redis"))
+        try:
+            assert cache.health()["backend"] == "redis"
+            assert cache.health()["status"] == "ok"
+            entry = _entry()
+            cache.set(entry)
+            got = cache.get(entry.cache_key)
+            assert got is not None
+            assert got.url == entry.url
+        finally:
+            cache.close()
+
+
+def _entry():
+    from datetime import UTC, datetime, timedelta
+
+    from app.cache.models import CacheEntry
+
+    now = datetime.now(UTC)
+    return CacheEntry(
+        cache_key="k1",
+        url="https://example.com/a",
+        final_url="https://example.com/a",
+        status_code=200,
+        html="<html></html>",
+        fetched_at=now,
+        expires_at=now + timedelta(hours=1),
+        mode="html",
+        content_length=13,
+        headers=None,
+        error_metadata=None,
+    )

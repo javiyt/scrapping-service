@@ -2,8 +2,10 @@
 #
 # Multi-stage build for scraper-api.
 # Targets:  production (default)  |  test  |  mcp
-# Build args:  INSTALL_DDGS=1  ->  include the optional DDGS search provider
+# Build args:  INSTALL_DDGS=1   ->  include the optional DDGS search provider
 #              library (pip extra `search-ddgs`).
+#              INSTALL_REDIS=1  ->  include the redis-py client for the
+#              shared Redis/Valkey cache backend (pip extra `redis`).
 
 # ================================================================ base
 FROM --platform=$TARGETPLATFORM python:3.15-slim-bookworm AS base
@@ -29,10 +31,14 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
 FROM base AS deps
 
 # Optional extras (build args — keep the default image lean):
-#   INSTALL_DDGS=1  ->  installs the DDGS search provider library
-#                       (pip extra `search-ddgs`), e.g.
-#                       podman build --build-arg INSTALL_DDGS=1 .
+#   INSTALL_DDGS=1   ->  installs the DDGS search provider library
+#                        (pip extra `search-ddgs`), e.g.
+#                        podman build --build-arg INSTALL_DDGS=1 .
+#   INSTALL_REDIS=1  ->  installs the redis-py client for the shared
+#                        Redis/Valkey cache backend (pip extra `redis`),
+#                        required when SCRAPER_CACHE_BACKEND=redis.
 ARG INSTALL_DDGS=0
+ARG INSTALL_REDIS=0
 
 # Copy dependency manifests first so this layer is only invalidated when
 # requirements change, not when application source changes.
@@ -42,6 +48,9 @@ RUN --mount=type=cache,target=/root/.cache/pip \
 
 RUN --mount=type=cache,target=/root/.cache/pip \
     if [ "$INSTALL_DDGS" = "1" ]; then pip install 'ddgs>=9.16.1,<10'; fi
+
+RUN --mount=type=cache,target=/root/.cache/pip \
+    if [ "$INSTALL_REDIS" = "1" ]; then pip install 'redis>=5.1,<9'; fi
 
 # =========================================================== test layer
 FROM deps AS test
