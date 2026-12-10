@@ -195,7 +195,7 @@ class _SnapshotLink(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    ref: str
+    ref: str | None = None
     text: str | None = None
     url: str | None = None
 
@@ -219,11 +219,13 @@ class _SearchNavigation(BaseModel):
     chrome_hosts: tuple[str, ...] = ()
 
 
-# ``- link "Title" [ref=e123, url=https://...]`` (inline ref/url form) and
+# ``- link "Title" [ref=e123, url=https://...]`` (inline ref/url form),
 # ``- link "Title" [e123]:`` (bare-ref form, URL on a ``- /url: ...`` child
-# line) — both are accessibility-tree link nodes emitted by Camofox builds.
+# line) and ``- 'link "Title':`` (Camoxfox wraps nodes whose text carries
+# special characters — e.g. a colon — in single quotes and drops the ref).
 _SNAPSHOT_LINK_PATTERN = re.compile(
-    r'link(?P<text> "[^"]*")?\s*\[\s*(?:ref=)?(?P<ref>e\d+)(?:,\s*url=(?P<url>\S+))?\s*\]'
+    r"^\s*-?\s*'?link(?P<text> \"[^\"]*\")?\s*"
+    r"(?:\[\s*(?:ref=)?(?P<ref>e\d+)(?:,\s*url=(?P<url>\S+))?\s*\])?'?\s*:?\s*$"
 )
 _SNAPSHOT_REF_PATTERN = re.compile(r"\[(?:ref=)?(?P<ref>e\d+)(?:,\s*url=\S+)?\]")
 # Child line carrying a link's destination in the bare-ref form:
@@ -300,7 +302,10 @@ def _parse_snapshot_links(snapshot_text: str) -> list[_SnapshotLink]:
             url = _child_url(lines, index, line)
         if not url.startswith(("http://", "https://")):
             url = ""
-        links.append(_SnapshotLink(ref=match.group("ref"), text=text or None, url=url or None))
+        ref = match.group("ref")
+        if ref is None and not url and not text:
+            continue  # a bare 'link' node with nothing attached: not a result link
+        links.append(_SnapshotLink(ref=ref, text=text or None, url=url or None))
     return links
 
 
@@ -360,9 +365,7 @@ def _extract_snippet_text(window: str) -> str | None:
             continue
         if line.startswith("#"):
             continue
-        if line.startswith("- link"):
-            continue
-        if line.startswith("- heading"):
+        if re.match(r"^\s*'?-?\s*'?(?:link|heading)\b", line):
             continue
         if _SNAPSHOT_URL_CHILD_PATTERN.match(line):
             continue
@@ -681,7 +684,7 @@ class CamofoxSearchProvider:
             else []
         )
         snippets = (
-            _collect_snippets(snapshot.snapshot, [link.ref for link in snapshot_links])
+            _collect_snippets(snapshot.snapshot, [link.ref for link in snapshot_links if link.ref])
             if snapshot.snapshot
             else {}
         )
@@ -715,12 +718,21 @@ class CamofoxSearchProvider:
             if not title:
                 continue
             snippet: str | None = None
-            if snapshot.snapshot and snapshot_link is not None and snapshot_link.ref:
+            if snapshot.snapshot:
                 # The snippet is the text that follows the *candidate's own*
                 # title link node (the titled-priority snapshot match), not
                 # the ref of a sibling node that happens to carry the same URL
                 # (e.g. a breadcrumb cite link sharing the result URL).
-                snippet = snippets.get(snapshot_link.ref)
+                # Nodes whose text carries special characters have no ref; in
+                # that case anchor on a sibling that shares the URL and does.
+                snippet_ref = snapshot_link.ref if snapshot_link is not None else None
+                if snippet_ref is None:
+                    for link in snapshot_links:
+                        if link.ref and link.url and _url_match(candidate.url, link.url):
+                            snippet_ref = link.ref
+                            break
+                if snippet_ref is not None:
+                    snippet = snippets.get(snippet_ref)
             if snippet is not None and not snippet.strip():
                 snippet = None
             rank += 1

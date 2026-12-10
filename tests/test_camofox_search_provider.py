@@ -428,6 +428,49 @@ def ddg_result_page() -> dict[str, Any]:
     )
 
 
+# Titles carrying special characters (e.g. a colon) are serialized by Camofox
+# as single-quoted nodes *without a ref*: ``- 'link "Practice 11: ..."':``.
+DDG_QUOTED_SNAPSHOT = """
+- listitem [e26]:
+  - article:
+    - link "https://www.miamidolphins.com › news › practice-11" [e29]:
+      - /url: https://www.miamidolphins.com/news/practice-11
+      - paragraph: https://www.miamidolphins.com › news › practice-11
+    - 'heading "Practice 11: 2026 Miami Dolphins Training Camp Notebook" [level=2]':
+      - 'link "Practice 11: 2026 Miami Dolphins Training Camp Notebook"':
+        - /url: https://www.miamidolphins.com/news/practice-11
+    - text: Aug 12, 2026·The 2026 Miami Dolphins Training Camp has officially come to a close.
+"""
+
+DDG_QUOTED_LINKS = [
+    CamofoxLink(
+        url="https://www.miamidolphins.com/news/practice-11",
+        text="https://www.miamidolphins.com › news › practice-11",
+    ),
+    CamofoxLink(
+        url="https://www.miamidolphins.com/news/practice-11",
+        text="Practice 11: 2026 Miami Dolphins Training Camp Notebook",
+    ),
+]
+
+
+def ddg_quoted_page() -> dict[str, Any]:
+    return dict(
+        navigate=CamofoxNavigateResult(
+            ok=True,
+            url="https://duckduckgo.com/?q=Miami+Dolphins+training+camp",
+            title="DuckDuckGo",
+        ),
+        links=CamofoxLinks(links=DDG_QUOTED_LINKS, total=len(DDG_QUOTED_LINKS), limit=100),
+        snapshot=CamofoxSnapshot(
+            url="https://duckduckgo.com/?q=Miami+Dolphins+training+camp",
+            snapshot=DDG_QUOTED_SNAPSHOT,
+            refs_count=1,
+            total_chars=len(DDG_QUOTED_SNAPSHOT),
+        ),
+    )
+
+
 # ================================================================== tests
 class TestProviderContract:
     def test_satisfies_structural_contract(self):
@@ -1175,6 +1218,41 @@ class TestBreadcrumbHandling:
         )
         snippets = _collect_snippets(text, ["e1"])
         assert snippets == {"e1": "The real description sentence here."}
+
+    def test_snippet_skips_quoted_heading_nodes(self):
+        text = (
+            '- link "One" [e1]:\n  - /url: https://a.example/one\n'
+            "  - 'heading \"Practice 11: Notes\" [level=2]':\n"
+            "  - text: The real description sentence here.\n"
+        )
+        snippets = _collect_snippets(text, ["e1"])
+        assert snippets == {"e1": "The real description sentence here."}
+
+    def test_parse_refless_quoted_link_node(self):
+        text = (
+            "- 'link \"Practice 11: 2026 Miami Dolphins Training Camp Notebook\"':\n"
+            "  - /url: https://www.miamidolphins.com/news/practice-11\n"
+        )
+        links = _parse_snapshot_links(text)
+        assert len(links) == 1
+        assert links[0].ref is None
+        assert links[0].text == "Practice 11: 2026 Miami Dolphins Training Camp Notebook"
+        assert links[0].url == "https://www.miamidolphins.com/news/practice-11"
+
+    async def test_quoted_refless_title_link_wins_over_breadcrumb(self):
+        client = FakeCamofoxClient(**ddg_quoted_page())
+        provider = make_provider(client)
+        response = await provider.search(
+            SearchQuery(query="Miami Dolphins training camp", provider="camofox")
+        )
+        (result,) = response.results
+        assert result.url == "https://www.miamidolphins.com/news/practice-11"
+        assert result.title == "Practice 11: 2026 Miami Dolphins Training Camp Notebook"
+        # The refless title node can't anchor a snippet; the breadcrumb's ref
+        # (same URL) is used instead and yields the description text.
+        assert result.snippet == (
+            "Aug 12, 2026·The 2026 Miami Dolphins Training Camp has officially come to a close."
+        )
 
 
 class TestEngineConfig:
