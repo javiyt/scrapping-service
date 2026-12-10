@@ -331,6 +331,9 @@ search:
 #   access_key:       general-purpose key (most routes)
 #   api_key:          elevated key (sensitive routes, e.g. cookie import)
 #   user_id_prefix:   prefix for generated Camofox userId values
+#   keepalive_interval_seconds:
+#                     seconds between pings that keep the Camofox browser
+#                     warm (0 disables; recommended 300)
 #
 # Secrets must come from the environment (${CAMOFOX_ACCESS_KEY} /
 # ${CAMOFOX_API_KEY}); a variable that is not set is treated as "unset".
@@ -338,7 +341,7 @@ search:
 # Environment variable overrides: SCRAPER_CAMOFOX_ENABLED,
 # SCRAPER_CAMOFOX_BASE_URL, SCRAPER_CAMOFOX_TIMEOUT_SECONDS,
 # SCRAPER_CAMOFOX_ACCESS_KEY, SCRAPER_CAMOFOX_API_KEY,
-# SCRAPER_CAMOFOX_USER_ID_PREFIX
+# SCRAPER_CAMOFOX_USER_ID_PREFIX, SCRAPER_CAMOFOX_KEEPALIVE_INTERVAL_SECONDS
 camofox:
   enabled: false
   base_url: null                    # e.g. http://camofox:9377
@@ -346,6 +349,7 @@ camofox:
   access_key: null                  # e.g. ${CAMOFOX_ACCESS_KEY}
   api_key: null                     # e.g. ${CAMOFOX_API_KEY}
   user_id_prefix: scrapping-service
+  keepalive_interval_seconds: 0     # >0 keeps the browser warm (e.g. 300)
 
 # ------------------------------------------------------------------ Transcript
 # Provider-agnostic YouTube transcript API (GET /v1/transcript).  Routing

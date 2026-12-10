@@ -10,12 +10,14 @@ config file::
       access_key: ${CAMOFOX_ACCESS_KEY}
       api_key: ${CAMOFOX_API_KEY}
       user_id_prefix: scrapping-service
+      keepalive_interval_seconds: 300
 
 Environment variables override YAML values and are loaded at construction
 time (not import time), matching :mod:`app.auth` (where ``env_file="."`` is
 applied): ``SCRAPER_CAMOFOX_ENABLED``, ``SCRAPER_CAMOFOX_BASE_URL``,
 ``SCRAPER_CAMOFOX_TIMEOUT_SECONDS``, ``SCRAPER_CAMOFOX_ACCESS_KEY``,
-``SCRAPER_CAMOFOX_API_KEY``, ``SCRAPER_CAMOFOX_USER_ID_PREFIX``.
+``SCRAPER_CAMOFOX_API_KEY``, ``SCRAPER_CAMOFOX_USER_ID_PREFIX``,
+``SCRAPER_CAMOFOX_KEEPALIVE_INTERVAL_SECONDS``.
 
 Secrets (``access_key`` / ``api_key``):
 
@@ -44,7 +46,15 @@ __all__ = ["CamofoxConfig", "ENV_PREFIX", "NAME"]
 
 NAME = "camofox"
 ENV_PREFIX = "SCRAPER_CAMOFOX_"
-_CONFIG_KEYS = ("enabled", "base_url", "timeout_seconds", "access_key", "api_key", "user_id_prefix")
+_CONFIG_KEYS = (
+    "enabled",
+    "base_url",
+    "timeout_seconds",
+    "access_key",
+    "api_key",
+    "user_id_prefix",
+    "keepalive_interval_seconds",
+)
 _BASE_URL_PATTERN = re.compile(r"^https?://[^\s/][^\s]*$")
 
 
@@ -86,6 +96,15 @@ class CamofoxConfig(BaseModel):
         min_length=1,
         max_length=64,
         description="Prefix for generated Camofox userId values.",
+    )
+    keepalive_interval_seconds: float = Field(
+        default=0.0,
+        ge=0,
+        le=86400,
+        description=(
+            "Seconds between keep-alive pings that keep the Camofox browser "
+            "warm (0 disables the background keep-alive)."
+        ),
     )
 
     @field_validator("base_url")
@@ -133,7 +152,8 @@ class CamofoxConfig(BaseModel):
             f"timeout_seconds={self.timeout_seconds!r}, "
             f"access_key={'*' * 8 if self.access_key else None!r}, "
             f"api_key={'*' * 8 if self.api_key else None!r}, "
-            f"user_id_prefix={self.user_id_prefix!r})"
+            f"user_id_prefix={self.user_id_prefix!r}, "
+            f"keepalive_interval_seconds={self.keepalive_interval_seconds!r})"
         )
 
     @classmethod

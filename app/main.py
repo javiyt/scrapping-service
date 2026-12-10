@@ -19,7 +19,7 @@ from app.api.routes import health_router, plugins_router, router
 from app.auth.resolver import init_profile_resolver
 from app.cache.factory import create_cache
 from app.cache.maintenance import CacheMaintenanceService
-from app.camofox import build_camofox_client
+from app.camofox import CamofoxConfig, CamofoxKeepaliveService, build_camofox_client
 from app.core.errors import ScraperError
 from app.core.logging import setup_logging
 from app.jobs.service import JobService
@@ -196,8 +196,20 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     if _camofox_client is None:
         _camofox_client = build_camofox_client(settings)
     app.state.camofox_client = _camofox_client
+    # Background keep-alive: keeps the Camofox browser warm so searches and
+    # scrapes never pay the lazy-start cold cost (disabled by default).
+    _camofox_keepalive: CamofoxKeepaliveService | None = None
     if _camofox_client is not None:
         logger.info("Camofox client ready (external service client; no browser launched here)")
+        _camofox_config = CamofoxConfig.from_settings(settings)
+        if _camofox_config.keepalive_interval_seconds > 0:
+            _camofox_keepalive = CamofoxKeepaliveService(
+                _camofox_client, _camofox_config.keepalive_interval_seconds
+            )
+            await _camofox_keepalive.start()
+            app.state.camofox_keepalive = _camofox_keepalive
+        else:
+            logger.info("Camofox keep-alive is disabled")
     else:
         logger.info("Camofox client disabled")
 
@@ -320,6 +332,8 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         close = getattr(provider, "close", None)
         if close is not None:
             await close()
+    if _camofox_keepalive is not None:
+        await _camofox_keepalive.stop()
     if _camofox_client is not None:
         await _camofox_client.close()
     if _scrapling_client is not None:
