@@ -1,0 +1,141 @@
+name: Release
+
+# Single-dispatch release automation: bump every version bearing file on
+# main, tag the bump commit, and publish the GitHub release.  The tag push
+# triggers ``docker.yml`` which builds and pushes the multi-arch image.
+#
+# Usage: Actions → Release → Run workflow → version (e.g. "3.2.0", no "v").
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version without the v prefix (e.g. 3.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+# Never run two releases concurrently (and never cancel one mid-flight).
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Bump version, tag & publish release
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Validate version input
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if ! printf '%s' "$VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Version must be X.Y.Z without the 'v' prefix (got: $VERSION)"
+            exit 1
+          fi
+          git fetch --tags --force
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::Tag v$VERSION already exists — pick a new version"
+            exit 1
+          fi
+
+      - name: Bump version in files
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import re
+
+          version = os.environ["VERSION"]
+
+          # pyproject.toml — [project] version (first top-level version line).
+          path = pathlib.Path("pyproject.toml")
+          text = path.read_text()
+          text, count = re.subn(
+              r'(?m)^version = "[^"]+"$', f'version = "{version}"', text, count=1
+          )
+          if count != 1:
+              raise SystemExit("pyproject.toml: version line not found")
+          path.write_text(text)
+
+          # openapi.yaml — the `version:` key inside the top-level `info:` block.
+          path = pathlib.Path("openapi.yaml")
+          lines = path.read_text().splitlines(keepends=True)
+          in_info = False
+          bumped = False
+          for i, line in enumerate(lines):
+              if re.match(r"^info:\s*$", line):
+                  in_info = True
+                  continue
+              if in_info:
+                  if not line.startswith(" "):
+                      break  # info block ended
+                  if re.match(r"^  version:\s*\S+", line):
+                      eol = "\n" if line.endswith("\n") else ""
+                      lines[i] = f"  version: {version}{eol}"
+                      bumped = True
+                      break
+          if not bumped:
+              raise SystemExit("openapi.yaml: info.version not found")
+          path.write_text("".join(lines))
+
+          # app/version.py — the fallback constant.
+          path = pathlib.Path("app/version.py")
+          text = path.read_text()
+          text, count = re.subn(
+              r'(?m)^_FALLBACK_VERSION = "[^"]+"$',
+              f'_FALLBACK_VERSION = "{version}"',
+              text,
+              count=1,
+          )
+          if count != 1:
+              raise SystemExit("app/version.py: _FALLBACK_VERSION not found")
+          path.write_text(text)
+
+          print(f"Bumped pyproject.toml, openapi.yaml and app/version.py to {version}")
+          PY
+
+      - name: Verify the bump is consistent
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import pathlib
+          import tomllib
+
+          version = os.environ["VERSION"]
+          pyproject = tomllib.loads(pathlib.Path("pyproject.toml").read_text())
+          assert pyproject["project"]["version"] == version, "pyproject.toml mismatch"
+          source = pathlib.Path("app/version.py").read_text()
+          assert f'_FALLBACK_VERSION = "{version}"' in source, "app/version.py mismatch"
+          openapi = pathlib.Path("openapi.yaml").read_text()
+          assert f"  version: {version}\n" in openapi, "openapi.yaml mismatch"
+          print("All version files consistent:", version)
+          PY
+
+      - name: Commit bump and create tag
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add pyproject.toml openapi.yaml app/version.py
+          git commit -m "chore: release v${VERSION}"
+          git tag -a "v${VERSION}" -m "Release v${VERSION}"
+          git push origin main "v${VERSION}"
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: gh release create "v${VERSION}" --generate-notes --title "v${VERSION}"
