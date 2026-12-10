@@ -11,7 +11,7 @@ info:
     \ the search subsystem)\n  - Prometheus-style metrics, including per-provider\
     \ search counters\n\nAuthentication: API key via Bearer token in Authorization\
     \ header (required for most endpoints).\n"
-  version: 3.2.1
+  version: 3.2.2
   license:
     name: MIT
     url: https://opensource.org/licenses/MIT
