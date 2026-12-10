@@ -1,5 +1,22 @@
 # Deployment
 
+## Cutting a Release
+
+Releases are fully automated by the **Release** workflow (`.github/workflows/release.yml`):
+
+1. Open **Actions → Release → Run workflow** and enter the version (e.g.
+   `3.2.0`, no `v` prefix).
+2. The workflow bumps every version-bearing file on `main` (`pyproject.toml`,
+   `openapi.yaml`, `app/version.py` fallback), commits the bump, creates and
+   pushes the annotated `vX.Y.Z` tag, and publishes the GitHub release with
+   generated notes.
+3. The tag push triggers the Docker workflow, which builds and pushes the
+   multi-arch image (`ghcr.io/javiyt/scrapping-service:X.Y.Z` and `:latest`).
+4. Deploy the tag with `./scripts/deploy.sh <host> --tag vX.Y.Z`.
+
+A guard test (`tests/test_version.py::test_fallback_version_matches_pyproject`)
+fail if the version files ever drift apart.
+
 ## Docker Image
 
 The Docker workflow publishes multi-architecture images to GitHub Container

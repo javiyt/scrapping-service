@@ -7,17 +7,30 @@ as ``"1.0.0"`` in multiple places (startup log, FastAPI app metadata,
 
 from __future__ import annotations
 
+import pathlib
+import tomllib
+
 from fastapi.testclient import TestClient
 
 from app.main import app
 from app.schemas.health import HealthResponse
-from app.version import __version__
+from app.version import _FALLBACK_VERSION, __version__
 
 
 class TestServiceVersion:
     def test_version_is_populated(self):
         assert __version__
         assert __version__ != "unknown"
+
+    def test_fallback_version_matches_pyproject(self):
+        """The fallback constant must never drift from ``pyproject.toml``.
+
+        The release workflow bumps all three version files together; this
+        test fails if any of them drifts apart.
+        """
+        pyproject_path = pathlib.Path(__file__).resolve().parents[1] / "pyproject.toml"
+        data = tomllib.loads(pyproject_path.read_text())
+        assert data["project"]["version"] == _FALLBACK_VERSION
 
     def test_health_response_default_matches_single_source(self):
         assert HealthResponse().version == __version__
