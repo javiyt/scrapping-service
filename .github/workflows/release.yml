@@ -1,8 +1,17 @@
 name: Release
 
-# Single-dispatch release automation: bump every version bearing file on
-# main, tag the bump commit, and publish the GitHub release.  The tag push
-# triggers ``docker.yml`` which builds and pushes the multi-arch image.
+# Single-dispatch release automation.  `main` is protected by a ruleset
+# (changes only through pull requests + required status checks), so the
+# release never pushes to `main` directly.  Instead it:
+#
+#   1. pushes a `release/vX.Y.Z` branch with the version bump,
+#   2. opens a pull request for it,
+#   3. dispatches the CI workflow against that branch (GITHUB_TOKEN-created
+#      PRs do not trigger CI automatically, so the checks are kicked off
+#      explicitly),
+#   4. waits for CI; on green, squash-merges the PR,
+#   5. tags the merge commit on `main` (tags are not covered by the ruleset)
+#      and publishes the GitHub release.  The tag push triggers `docker.yml`.
 #
 # Usage: Actions → Release → Run workflow → version (e.g. "3.2.0", no "v").
 
@@ -16,6 +25,8 @@ on:
 
 permissions:
   contents: write
+  pull-requests: write
+  actions: write
 
 # Never run two releases concurrently (and never cancel one mid-flight).
 concurrency:
@@ -43,6 +54,10 @@ jobs:
           git fetch --tags --force
           if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
             echo "::error::Tag v$VERSION already exists — pick a new version"
+            exit 1
+          fi
+          if git ls-remote --exit-code --heads origin "release/v$VERSION" >/dev/null; then
+            echo "::error::Branch release/v$VERSION already exists"
             exit 1
           fi
 
@@ -123,16 +138,73 @@ jobs:
           print("All version files consistent:", version)
           PY
 
-      - name: Commit bump and create tag
+      - name: Push bump branch and open the release PR
         env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "release/v${VERSION}"
           git add pyproject.toml openapi.yaml app/version.py
           git commit -m "chore: release v${VERSION}"
+          git push origin "release/v${VERSION}"
+          gh pr create \
+            --base main \
+            --head "release/v${VERSION}" \
+            --title "chore: release v${VERSION}" \
+            --body "Automated version bump for release v${VERSION} (dispatched by the Release workflow). Merge squash-merges this PR; the workflow then tags the merge commit and publishes the GitHub release."
+
+      - name: Run CI against the release branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          # Pull-request events caused by GITHUB_TOKEN do not trigger CI, so
+          # the required status checks are dispatched explicitly against the
+          # release branch (workflow_dispatch runs are not suppressed).
+          gh workflow run ci.yml --ref "release/v${VERSION}"
+          sleep 10
+          run_id=$(gh run list --workflow=ci.yml --branch "release/v${VERSION}" \
+            --limit 1 --json databaseId -q '.[0].databaseId')
+          echo "ci_run=$run_id" >> "$GITHUB_ENV"
+          echo "Dispatched CI run: $run_id"
+
+      - name: Wait for CI to go green
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          for _ in $(seq 1 40); do
+            status=$(gh run view "$ci_run" --json status,conclusion \
+              -q '.status + " " + (.conclusion // "-")')
+            echo "CI: $status"
+            case "$status" in
+              "completed success") exit 0 ;;
+              completed*)
+                echo "::error::CI failed for the release branch — release aborted"
+                exit 1
+                ;;
+            esac
+            sleep 30
+          done
+          echo "::error::Timed out waiting for CI"
+          exit 1
+
+      - name: Merge the release PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ inputs.version }}
+        run: gh pr merge "release/v${VERSION}" --squash --delete-branch
+
+      - name: Tag the merge commit
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          git fetch origin main
+          git checkout main
+          git reset --hard origin/main
           git tag -a "v${VERSION}" -m "Release v${VERSION}"
-          git push origin main "v${VERSION}"
+          git push origin "v${VERSION}"
 
       - name: Create GitHub release
         env:
