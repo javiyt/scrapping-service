@@ -21,6 +21,7 @@ agent/browser API, and MCP tooling.
 
 from app.camofox.client import CamofoxClient
 from app.camofox.config import CamofoxConfig
+from app.camofox.keepalive import CamofoxKeepaliveService
 from app.camofox.session import CamofoxSession
 from app.camofox.types import (
     CamofoxActionResult,
@@ -42,6 +43,7 @@ __all__ = [
     "CamofoxClient",
     "CamofoxConfig",
     "CamofoxHealthStatus",
+    "CamofoxKeepaliveService",
     "CamofoxLinks",
     "CamofoxEvaluateResult",
     "CamofoxNavigateResult",
