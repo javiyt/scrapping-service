@@ -17,6 +17,7 @@ class FakeCamofoxClient:
     """Minimal stand-in for :class:`app.camofox.client.CamofoxClient`."""
 
     def __init__(self) -> None:
+        self.base_url = "http://camofox:9377"
         self.sessions: list = []
         self.tabs: list = []
         self.navigate_calls: list[tuple] = []
@@ -75,7 +76,7 @@ class TestKeepaliveLifecycle:
             await _wait_for(lambda: len(client.tabs) == 1)
             assert len(client.sessions) == 1
             assert client.sessions[0].name == "keepalive"
-            assert client.tabs[0].url == "about:blank"
+            assert client.tabs[0].url is None
         finally:
             await service.stop()
 
@@ -87,7 +88,7 @@ class TestKeepaliveLifecycle:
             session, tab, url = client.navigate_calls[-1]
             assert session is client.sessions[0]
             assert tab is client.tabs[0]
-            assert url == "about:blank"
+            assert url == "http://camofox:9377/health"
         finally:
             await service.stop()
 
