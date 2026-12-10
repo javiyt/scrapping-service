@@ -4,11 +4,14 @@ Camofox starts its browser **lazily** (on first tab creation) and lets it go
 cold when idle: the first camofox search/scrape then pays a multi-second
 cold start, and the deep health probe reports the provider unavailable.
 
-:class:`CamofoxKeepaliveService` keeps one dedicated ``about:blank`` tab
-alive in its own session and pings it periodically (a navigate is a real
-browser operation, which resets Camofox's idle timer).  If the tab vanished
-upstream it is recreated on the next tick.  Ping failures are logged and
-retried — they never crash the application.
+:class:`CamofoxKeepaliveService` keeps one dedicated tab alive in its own
+session and pings it periodically (a navigate is a real browser operation,
+which resets Camofox's idle timer).  The tab is created without a URL (Camofox
+opens ``about:blank`` itself — an explicit ``about:blank`` is rejected) and
+each ping navigates to the Camofox service's own ``/health`` endpoint, so the
+warm-up traffic never leaves the machine.  If the tab vanished upstream it is
+recreated on the next tick.  Ping failures are logged and retried — they
+never crash the application.
 
 Enabled when ``camofox.keepalive_interval_seconds`` is greater than ``0``
 (``0`` — the default — disables it).  Started during FastAPI startup, stopped
@@ -26,8 +29,8 @@ from app.camofox.types import CamofoxTab
 
 logger = logging.getLogger("scraper-api.camofox.keepalive")
 
-_KEEPALIVE_TAB_URL = "about:blank"
 _KEEPALIVE_SESSION_NAME = "keepalive"
+_KEEPALIVE_PING_PATH = "/health"
 
 
 class CamofoxKeepaliveService:
@@ -105,17 +108,21 @@ class CamofoxKeepaliveService:
         """Create the session/tab if needed, then navigate the tab as a ping.
 
         A navigate is a real browser operation and resets Camofox's idle
-        timer.  Any failure (tab gone upstream, service restarting, network
-        blip) is logged and retried on the next tick.
+        timer.  Camofox rejects an explicit ``about:blank`` (both on tab
+        creation and navigation), so the ping targets the service's own
+        ``/health`` endpoint.  Any failure (tab gone upstream, service
+        restarting, network blip) is logged and retried on the next tick.
         """
         try:
+            ping_url = f"{self._client.base_url.rstrip('/')}{_KEEPALIVE_PING_PATH}"
             if self._session is None:
                 self._session = self._client.create_session(name=_KEEPALIVE_SESSION_NAME)
             if self._tab is not None and self._session is not None:
-                await self._client.navigate(self._session, self._tab, url=_KEEPALIVE_TAB_URL)
+                await self._client.navigate(self._session, self._tab, url=ping_url)
                 return
             if self._session is not None:
-                self._tab = await self._client.create_tab(self._session, url=_KEEPALIVE_TAB_URL)
+                # url=None: Camofox opens about:blank by default.
+                self._tab = await self._client.create_tab(self._session, url=None)
         except asyncio.CancelledError:
             raise
         except Exception as exc:  # noqa: BLE001 - keep-alive must never crash the app
