@@ -245,6 +245,7 @@ jobs:
         run: |
           # Tag pushes made with GITHUB_TOKEN do not trigger workflows, so
           # the docker.yml tag trigger never fires for automated releases.
-          # Dispatch it explicitly with the release tag so the :X.Y.Z image
-          # is published (built from main, which is the tagged commit).
-          gh workflow run docker.yml --ref main -f "tag=v${VERSION}"
+          # Dispatch it explicitly with the release version so the :X.Y.Z
+          # image is published (built from main, which is the tagged commit).
+          # Note: no "v" prefix — deploy scripts pull the bare version tag.
+          gh workflow run docker.yml --ref main -f "tag=${VERSION}"
