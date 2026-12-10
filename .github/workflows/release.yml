@@ -238,3 +238,13 @@ jobs:
         env:
           VERSION: ${{ inputs.version }}
         run: gh release create "v${VERSION}" --generate-notes --title "v${VERSION}"
+
+      - name: Trigger the Docker image build
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          # Tag pushes made with GITHUB_TOKEN do not trigger workflows, so
+          # the docker.yml tag trigger never fires for automated releases.
+          # Dispatch it explicitly with the release tag so the :X.Y.Z image
+          # is published (built from main, which is the tagged commit).
+          gh workflow run docker.yml --ref main -f "tag=v${VERSION}"
