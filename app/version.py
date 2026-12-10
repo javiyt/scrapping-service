@@ -11,7 +11,7 @@ from __future__ import annotations
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as _pkg_version
 
-_FALLBACK_VERSION = "3.2.2"
+_FALLBACK_VERSION = "3.2.3"
 
 try:
     __version__ = _pkg_version("scraper-api")
