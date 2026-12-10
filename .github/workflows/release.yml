@@ -173,9 +173,15 @@ jobs:
           # self-approve, but with a SCRAPER_RELEASE_TOKEN the PR is created
           # by a user and the run starts immediately.  Approve best-effort,
           # then give a human up to ~10 minutes to approve in the Actions UI.
-          pr_run_id=$(gh run list --workflow=ci.yml --branch "release/v${VERSION}" \
-            --limit 10 --json databaseId,event \
-            -q '[.[] | select(.event == "pull_request")] | .[0].databaseId // empty')
+          pr_run_id=""
+          for _ in $(seq 1 12); do
+            pr_run_id=$(gh run list --workflow=ci.yml --branch "release/v${VERSION}" \
+              --limit 10 --json databaseId,event \
+              -q '[.[] | select(.event == "pull_request")] | .[0].databaseId // empty')
+            [ -n "$pr_run_id" ] && break
+            echo "Waiting for the PR's CI run to be registered..."
+            sleep 10
+          done
           if [ -z "$pr_run_id" ]; then
             echo "::error::No pull_request CI run found for the release branch"
             exit 1
