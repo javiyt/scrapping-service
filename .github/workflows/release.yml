@@ -6,15 +6,20 @@ name: Release
 #
 #   1. pushes a `release/vX.Y.Z` branch with the version bump,
 #   2. opens a pull request for it,
-#   3. approves the CI run GitHub parks in `action_required` for bot-created
-#      PRs (platform security measure); if self-approval is not permitted,
-#      falls back to dispatching ci.yml via workflow_dispatch, which runs
-#      without approval,
+#   3. gets the PR's CI run going: approves it best-effort via the API and
+#      otherwise waits for a human to approve it in the Actions UI (GitHub
+#      parks runs from bot-created PRs until approved; a SCRAPER_RELEASE_TOKEN
+#      secret makes the workflow act as a user, which needs no approval),
 #   4. waits for CI; on green, squash-merges the PR,
 #   5. tags the merge commit on `main` (tags are not covered by the ruleset)
 #      and publishes the GitHub release.  The tag push triggers `docker.yml`.
 #
 # Usage: Actions → Release → Run workflow → version (e.g. "3.2.0", no "v").
+#
+# Optional: add a fine-grained PAT secret `SCRAPER_RELEASE_TOKEN` (this repo,
+# Contents + Pull requests + Actions: read/write) to run the whole release
+# unattended — PRs created by github-actions[bot] otherwise need a one-time
+# approval click on their CI run.
 
 on:
   workflow_dispatch:
@@ -28,7 +33,6 @@ permissions:
   contents: write
   pull-requests: write
   actions: write
-  checks: write
 
 # Never run two releases concurrently (and never cancel one mid-flight).
 concurrency:
@@ -39,6 +43,9 @@ jobs:
   release:
     name: Bump version, tag & publish release
     runs-on: ubuntu-latest
+    env:
+      # Fall back to the short-lived GITHUB_TOKEN when no PAT is configured.
+      GH_TOKEN: ${{ secrets.SCRAPER_RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -142,7 +149,6 @@ jobs:
 
       - name: Push bump branch and open the release PR
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
           git config user.name "github-actions[bot]"
@@ -157,48 +163,42 @@ jobs:
             --title "chore: release v${VERSION}" \
             --body "Automated version bump for release v${VERSION} (dispatched by the Release workflow). Merge squash-merges this PR; the workflow then tags the merge commit and publishes the GitHub release."
 
-      - name: Get CI running for the release PR
+      - name: Wait for the PR's CI run to go green
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: |
-          # Opening the PR triggers a pull_request CI run, but GitHub parks
-          # runs from github-actions[bot]-created PRs in `action_required`
-          # until approved.  Try to self-approve via the API; if that is not
-          # permitted with GITHUB_TOKEN, fall back to a workflow_dispatch run
-          # of ci.yml against the branch (dispatch runs need no approval).
+          # Opening the PR triggers a pull_request CI run.  GitHub parks runs
+          # from github-actions[bot]-created PRs in `action_required` until
+          # approved (platform security measure); GITHUB_TOKEN cannot
+          # self-approve, but with a SCRAPER_RELEASE_TOKEN the PR is created
+          # by a user and the run starts immediately.  Approve best-effort,
+          # then give a human up to ~10 minutes to approve in the Actions UI.
           pr_run_id=$(gh run list --workflow=ci.yml --branch "release/v${VERSION}" \
             --limit 10 --json databaseId,event \
             -q '[.[] | select(.event == "pull_request")] | .[0].databaseId // empty')
-          if [ -n "$pr_run_id" ] && \
-             gh api -X POST "repos/${{ github.repository }}/actions/runs/${pr_run_id}/approve" \
-               >/dev/null 2>&1; then
-            echo "Approved CI run $pr_run_id"
-            echo "ci_run=$pr_run_id" >> "$GITHUB_ENV"
-            exit 0
-          fi
-          echo "Self-approval unavailable — falling back to workflow_dispatch"
-          gh workflow run ci.yml --ref "release/v${VERSION}"
-          sleep 15
-          dispatch_run_id=$(gh run list --workflow=ci.yml --branch "release/v${VERSION}" \
-            --limit 10 --json databaseId,event \
-            -q '[.[] | select(.event == "workflow_dispatch")] | .[0].databaseId // empty')
-          if [ -z "$dispatch_run_id" ]; then
-            echo "::error::Could not find a CI run for the release branch"
+          if [ -z "$pr_run_id" ]; then
+            echo "::error::No pull_request CI run found for the release branch"
             exit 1
           fi
-          echo "Using dispatched CI run $dispatch_run_id"
-          echo "ci_run=$dispatch_run_id" >> "$GITHUB_ENV"
-
-      - name: Wait for CI to go green
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
+          echo "PR CI run: $pr_run_id"
+          gh api -X POST "repos/${{ github.repository }}/actions/runs/${pr_run_id}/approve" \
+            >/dev/null 2>&1 || echo "Self-approval not permitted — waiting for manual approval if needed"
+          for _ in $(seq 1 20); do
+            status=$(gh run view "$pr_run_id" --json status -q .status)
+            [ "$status" != "action_required" ] && break
+            echo "CI run $pr_run_id is waiting for approval..."
+            sleep 30
+          done
+          status=$(gh run view "$pr_run_id" --json status -q .status)
+          if [ "$status" = "action_required" ]; then
+            echo "::error::CI run still awaiting approval. Approve it in the Actions UI, then re-run the failed job."
+            exit 1
+          fi
           for _ in $(seq 1 40); do
-            status=$(gh run view "$ci_run" --json status,conclusion \
+            state=$(gh run view "$pr_run_id" --json status,conclusion \
               -q '.status + " " + (.conclusion // "-")')
-            echo "CI: $status"
-            case "$status" in
+            echo "CI: $state"
+            case "$state" in
               "completed success") exit 0 ;;
               completed*)
                 echo "::error::CI failed for the release branch — release aborted"
@@ -212,21 +212,8 @@ jobs:
 
       - name: Merge the release PR
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
-        run: |
-          # A parked `action_required` run on the PR counts as a pending
-          # required check and blocks the merge; cancel it if still waiting
-          # (best effort — the dispatched run already proved CI is green).
-          pending=$(gh run list --workflow=ci.yml --branch "release/v${VERSION}" \
-            --limit 10 --json databaseId,status \
-            -q '[.[] | select(.status == "action_required")] | .[0].databaseId // empty')
-          if [ -n "$pending" ]; then
-            gh run cancel "$pending" || \
-              echo "::warning::Could not cancel parked run $pending — merge may be blocked"
-            sleep 5
-          fi
-          gh pr merge "release/v${VERSION}" --squash --delete-branch
+        run: gh pr merge "release/v${VERSION}" --squash --delete-branch
 
       - name: Tag the merge commit
         env:
@@ -240,6 +227,5 @@ jobs:
 
       - name: Create GitHub release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ inputs.version }}
         run: gh release create "v${VERSION}" --generate-notes --title "v${VERSION}"
