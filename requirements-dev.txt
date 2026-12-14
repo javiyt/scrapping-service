@@ -7,4 +7,4 @@ curl_cffi>=0.17,<1
 mcp>=2.3.0,<3
 ddgs>=9.16.1,<10
 redis>=5.1,<9
-fakeredis>=2.26
+fakeredis>=2.41.0
