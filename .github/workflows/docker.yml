@@ -71,6 +71,11 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
+          # Build the production runtime stage explicitly. Without this, the
+          # build defaults to the LAST stage in the Dockerfile (mcp), which
+          # ships without the browser dependencies installed in production.
+          # The MCP adapter image must be built separately with --target mcp.
+          target: production
           platforms: ${{ matrix.platform }}
           outputs: type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ env.PLATFORM_PAIR }}
