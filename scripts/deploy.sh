@@ -378,7 +378,7 @@ elif [[ "$PULL_ONLY" == "true" ]]; then
     remote_exec_retry_podman_lock "cd ${REMOTE_DIR} && podman pull python:3.12-slim-bookworm"
 else
     echo "▸ Building container image (this may take a while on a Pi)..."
-    remote_exec "cd ${REMOTE_DIR} && podman build -t localhost/scraper-api:latest -f Dockerfile ."
+    remote_exec "cd ${REMOTE_DIR} && podman build --target production -t localhost/scraper-api:latest -f Dockerfile ."
 fi
 
 # ----------------------------------------------------------- deploy Quadlet
