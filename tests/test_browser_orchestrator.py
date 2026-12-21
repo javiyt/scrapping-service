@@ -266,3 +266,55 @@ async def test_name_is_primary_name():
     fallback = _FakeBackend("camofox")
     orch = BrowserBackendOrchestrator([primary, fallback])
     assert orch.name == "botasaurus"
+
+
+# ------------------------------------------------- browser-only failure signal
+
+
+async def test_browser_error_counted_once_per_failed_request():
+    _reset_metrics()
+    primary = _FakeBackend("botasaurus", error=BrowserError("primary failed"))
+    fallback = _FakeBackend("camofox", error=CamofoxUnavailableError("fallback failed"))
+    orch = BrowserBackendOrchestrator([primary, fallback])
+    with pytest.raises(BrowserError):
+        await orch.fetch("https://example.com")
+
+    # Two backend attempts failed, but the *request* failed once: the
+    # browser-only counter advances by one (per request, not per attempt).
+    metrics = get_metrics()
+    snapshot = metrics.health_snapshot()
+    assert snapshot["consecutive_browser_errors"] == 1
+
+
+async def test_browser_success_resets_browser_error_counter():
+    _reset_metrics()
+    metrics = get_metrics()
+    metrics.mark_browser_error()
+    metrics.mark_browser_error()
+    assert metrics.health_snapshot()["consecutive_browser_errors"] == 2
+
+    primary = _FakeBackend("botasaurus", result=_ok_result(backend="botasaurus"))
+    fallback = _FakeBackend("camofox")
+    orch = BrowserBackendOrchestrator([primary, fallback])
+    await orch.fetch("https://example.com")
+
+    assert metrics.health_snapshot()["consecutive_browser_errors"] == 0
+
+
+async def test_http_scrape_success_does_not_reset_browser_counter():
+    _reset_metrics()
+    metrics = get_metrics()
+    metrics.mark_browser_error()
+    # A plain scrape success (HTTP-only fetch) must NOT clear the browser
+    # counter — that is exactly what hid the 2026-12-20 camofox outage.
+    metrics.mark_scrape_success()
+    assert metrics.health_snapshot()["consecutive_browser_errors"] == 1
+
+
+async def test_security_error_does_not_count_as_browser_failure():
+    _reset_metrics()
+    primary = _FakeBackend("botasaurus", error=SecurityError("blocked"))
+    orch = BrowserBackendOrchestrator([primary])
+    with pytest.raises(SecurityError):
+        await orch.fetch("https://10.0.0.1")
+    assert get_metrics().health_snapshot()["consecutive_browser_errors"] == 0

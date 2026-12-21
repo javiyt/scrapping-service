@@ -120,6 +120,59 @@ class TestHealthEndpoint:
         assert data["status"] == "degraded"
         assert data["checks"]["scrape_errors"] == "too_many_consecutive_errors"
 
+    def test_deep_health_reports_browser_degradation_without_failing(self):
+        # The 2026-12-20 pattern: every browser fetch fails while HTTP-only
+        # scrapes keep succeeding. The global scrape-error counter stays at
+        # zero, but the browser-only counter must surface the degradation —
+        # as *degraded* (200), never as a restart trigger.
+        app.state.settings = Settings(
+            api_key=VALID_API_KEY,
+            health_max_consecutive_browser_errors=2,
+        )
+        app.state.cache = MagicMock()
+        app.state.cache.stats.return_value = {"total_entries": 0}
+        app.state.cache.health.return_value = {"backend": "sqlite", "status": "ok"}
+        app.state.search_cache = SearchCache(
+            store=MagicMock(),
+            router=SearchRouter(SearchProviderRegistry([])),
+            config=SearchCacheConfig(),
+        )
+        metrics = get_metrics()
+        metrics.reset()
+        metrics.mark_browser_error()
+        metrics.mark_browser_error()
+        metrics.mark_scrape_success()  # HTTP-only success keeps the global counter clean
+
+        response = TestClient(app).get("/health/deep")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["status"] == "degraded"
+        assert data["checks"]["scrape_errors"] == "ok"
+        assert data["checks"]["consecutive_browser_errors"] == 2
+        assert data["checks"]["browser_backends"].startswith("degraded")
+
+    def test_deep_health_reports_browser_backends_ok(self):
+        app.state.settings = Settings(api_key=VALID_API_KEY)
+        app.state.cache = MagicMock()
+        app.state.cache.stats.return_value = {"total_entries": 0}
+        app.state.cache.health.return_value = {"backend": "sqlite", "status": "ok"}
+        app.state.search_cache = SearchCache(
+            store=MagicMock(),
+            router=SearchRouter(SearchProviderRegistry([])),
+            config=SearchCacheConfig(),
+        )
+        metrics = get_metrics()
+        metrics.reset()
+        metrics.mark_browser_success()
+
+        response = TestClient(app).get("/health/deep")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["checks"]["browser_backends"] == "ok"
+        assert data["checks"]["consecutive_browser_errors"] == 0
+
     def test_deep_health_reports_camofox_disabled_when_client_absent(self):
         app.state.settings = Settings(api_key=VALID_API_KEY)
         app.state.cache = MagicMock()

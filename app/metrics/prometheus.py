@@ -78,6 +78,14 @@ class MetricsCollector:
         self._consecutive_scrape_errors = 0
         self._last_scrape_error_at: float | None = None
         self._last_scrape_success_at: float | None = None
+        # Browser-backend-only consecutive failures: HTTP-only scrapes that
+        # keep succeeding reset _consecutive_scrape_errors, which hid the
+        # 2026-12-20 camofox outage (every browser fetch failed for hours
+        # while the plain-HTTP sources kept the global counter at zero).
+        # This counter is reset only by a usable browser result.
+        self._consecutive_browser_errors = 0
+        self._last_browser_error_at: float | None = None
+        self._last_browser_success_at: float | None = None
         self._plugin_metadata: list[dict[str, Any]] = []
         self._disabled_count = 0
 
@@ -133,6 +141,9 @@ class MetricsCollector:
             self._consecutive_scrape_errors = 0
             self._last_scrape_error_at = None
             self._last_scrape_success_at = None
+            self._consecutive_browser_errors = 0
+            self._last_browser_error_at = None
+            self._last_browser_success_at = None
 
     def mark_scrape_success(self) -> None:
         with self._lock:
@@ -144,12 +155,27 @@ class MetricsCollector:
             self._consecutive_scrape_errors += 1
             self._last_scrape_error_at = time.time()
 
+    def mark_browser_success(self) -> None:
+        """Record a usable browser-backend result (resets.browser errors)."""
+        with self._lock:
+            self._consecutive_browser_errors = 0
+            self._last_browser_success_at = time.time()
+
+    def mark_browser_error(self) -> None:
+        """Record a browser request where no backend produced a result."""
+        with self._lock:
+            self._consecutive_browser_errors += 1
+            self._last_browser_error_at = time.time()
+
     def health_snapshot(self) -> dict[str, Any]:
         with self._lock:
             return {
                 "consecutive_scrape_errors": self._consecutive_scrape_errors,
                 "last_scrape_error_at": self._last_scrape_error_at,
                 "last_scrape_success_at": self._last_scrape_success_at,
+                "consecutive_browser_errors": self._consecutive_browser_errors,
+                "last_browser_error_at": self._last_browser_error_at,
+                "last_browser_success_at": self._last_browser_success_at,
                 "scrape_requests_total": self._counters.get("scrape_requests_total", 0),
                 "scrape_success_total": self._counters.get("scrape_success_total", 0),
                 "scrape_error_total": self._counters.get("scrape_error_total", 0),

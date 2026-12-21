@@ -330,7 +330,10 @@ async def deep_health(request: Request):
     enabled providers (with per-provider availability and diagnostics, e.g.
     the SearXNG ``/config`` discovery state), and the Camofox reachability
     probe (``checks.camofox``).  The ``transcript`` check reports the
-    transcript subsystem the same way.  External backends are *reported but
+    transcript subsystem the same way.  The ``browser_backends`` check
+    reports browser-only degradation (consecutive failures with no usable
+    browser result) derived from real traffic — it never probes external
+    sites itself.  External backends are *reported but
     non-fatal*: a down SearXNG or Camofox is surfaced in the report but does
     not fail the check.  Only local infrastructure problems (missing cache or
     missing search subsystem) fail it, so the restart policy never depends
@@ -383,6 +386,33 @@ async def deep_health(request: Request):
         ok = False
     else:
         checks["scrape_errors"] = "ok"
+
+    # Browser backends — a browser-only failure signal. HTTP-only scrapes
+    # that keep succeeding reset the global counter above, which hid the
+    # 2026-12-20 camofox outage for hours (every browser fetch failed while
+    # plain-HTTP sources kept ``consecutive_scrape_errors`` at zero).
+    # Reported as degraded, never fatal: the restart policy must not depend
+    # on external browser backends.
+    browser_consecutive = int(snapshot.get("consecutive_browser_errors", 0))
+    browser_threshold = (
+        settings.health_max_consecutive_browser_errors if settings is not None else 5
+    )
+    checks["consecutive_browser_errors"] = browser_consecutive
+    checks["max_consecutive_browser_errors"] = browser_threshold
+    checks["last_browser_error_at"] = snapshot.get("last_browser_error_at")
+    checks["last_browser_success_at"] = snapshot.get("last_browser_success_at")
+    if browser_consecutive >= browser_threshold:
+        checks["browser_backends"] = "degraded: consecutive browser backend failures"
+        degraded = True
+        logger.warning(
+            "Browser backends degraded: %d consecutive browser failures "
+            "(threshold %d); last error at %s",
+            browser_consecutive,
+            browser_threshold,
+            snapshot.get("last_browser_error_at"),
+        )
+    else:
+        checks["browser_backends"] = "ok"
 
     # Search subsystem — reported, non-fatal for external provider backends.
     # (A missing subsystem is a local configuration problem: fatal.)
