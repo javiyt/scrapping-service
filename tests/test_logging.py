@@ -2,7 +2,7 @@
 
 import logging
 
-from app.core.logging import get_logger, setup_logging
+from app.core.logging import _ExpectedWebsocketDisconnectFilter, get_logger, setup_logging
 
 
 class TestSetupLogging:
@@ -47,3 +47,54 @@ class TestGetLogger:
         logger = get_logger("test_module")
         assert logger.name == "scraper-api.test_module"
         assert isinstance(logger, logging.Logger)
+
+
+class TestWebsocketDisconnectFilter:
+    """Ticket #296: the websocket-client library logs its routine
+    disconnects ("... - goodbye") at ERROR level, including the expected
+    browser idle-timeout close.  Those records must not reach the journal,
+    while every other websocket record must."""
+
+    @staticmethod
+    def _capture() -> tuple[list[logging.LogRecord], logging.Handler]:
+        captured: list[logging.LogRecord] = []
+
+        class Capture(logging.Handler):
+            def emit(self, record: logging.LogRecord) -> None:
+                captured.append(record)
+
+        return captured, Capture()
+
+    def test_goodbye_disconnect_is_dropped(self):
+        setup_logging("INFO")
+        ws_logger = logging.getLogger("websocket")
+        captured, handler = self._capture()
+        ws_logger.addHandler(handler)
+        try:
+            ws_logger.error("Connection to remote host was lost. - goodbye")
+        finally:
+            ws_logger.removeHandler(handler)
+        assert captured == []
+
+    def test_other_websocket_records_pass_through(self):
+        setup_logging("INFO")
+        ws_logger = logging.getLogger("websocket")
+        captured, handler = self._capture()
+        ws_logger.addHandler(handler)
+        try:
+            ws_logger.error("Some other websocket problem")
+            ws_logger.info("Websocket connected")
+        finally:
+            ws_logger.removeHandler(handler)
+        messages = [r.getMessage() for r in captured]
+        assert "Some other websocket problem" in messages
+        assert "Websocket connected" in messages
+
+    def test_setup_logging_is_idempotent_for_the_filter(self):
+        setup_logging("INFO")
+        setup_logging("INFO")
+        ws_logger = logging.getLogger("websocket")
+        filters = [
+            f for f in ws_logger.filters if isinstance(f, _ExpectedWebsocketDisconnectFilter)
+        ]
+        assert len(filters) == 1
