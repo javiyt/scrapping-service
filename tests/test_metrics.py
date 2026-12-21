@@ -71,6 +71,33 @@ class TestMetricsCollector:
         output = m.render()
         assert "jobs_queue_size 0" in output
 
+    def test_browser_consecutive_errors_are_independent_of_scrape_errors(self):
+        m = MetricsCollector()
+        m.mark_scrape_error()
+        m.mark_scrape_error()
+        # HTTP-only failures move the global counter only.
+        snap = m.health_snapshot()
+        assert snap["consecutive_scrape_errors"] == 2
+        assert snap["consecutive_browser_errors"] == 0
+
+        m.mark_browser_error()
+        m.mark_scrape_success()  # resets the global counter, not the browser one
+        snap = m.health_snapshot()
+        assert snap["consecutive_scrape_errors"] == 0
+        assert snap["consecutive_browser_errors"] == 1
+
+        m.mark_browser_success()
+        assert m.health_snapshot()["consecutive_browser_errors"] == 0
+
+    def test_reset_clears_browser_counter(self):
+        m = MetricsCollector()
+        m.mark_browser_error()
+        m.reset()
+        snap = m.health_snapshot()
+        assert snap["consecutive_browser_errors"] == 0
+        assert snap["last_browser_error_at"] is None
+        assert snap["last_browser_success_at"] is None
+
 
 class TestGetMetrics:
     def test_singleton(self):
