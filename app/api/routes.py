@@ -335,7 +335,9 @@ async def deep_health(request: Request):
     browser result) derived from real traffic — it never probes external
     sites itself.  External backends are *reported but
     non-fatal*: a down SearXNG or Camofox is surfaced in the report but does
-    not fail the check.  Only local infrastructure problems (missing cache or
+    not fail the check.  Consecutive scrape errors are likewise *degraded,
+    not fatal* — they are traffic-driven, so restarting cannot fix them.
+    Only local infrastructure problems (missing cache or
     missing search subsystem) fail it, so the restart policy never depends
     on an external service.
     """
@@ -382,8 +384,13 @@ async def deep_health(request: Request):
     checks["last_scrape_success_at"] = snapshot["last_scrape_success_at"]
 
     if consecutive_errors >= threshold:
-        checks["scrape_errors"] = "too_many_consecutive_errors"
-        ok = False
+        # Traffic-driven error bursts are *degraded, not unready*: the
+        # restart policy must not depend on upstream behaviour (the
+        # 2026-12-20 incident — an upstream IPv6 blackhole pushed this
+        # counter past the threshold and Podman's healthcheck killed the
+        # container, discarding warm state without fixing anything).
+        checks["scrape_errors"] = "degraded: too_many_consecutive_errors"
+        degraded = True
     else:
         checks["scrape_errors"] = "ok"
 
