@@ -6,6 +6,8 @@ browser API — all with fakes, no browser or network involved.
 
 from __future__ import annotations
 
+import logging
+
 import pytest
 
 from app.core.config import Settings
@@ -88,6 +90,27 @@ def test_missing_custom_file_fails_but_missing_bundled_falls_back(tmp_path):
     # A missing *bundled* list degrades to an empty list (ad blocking off).
     empty = DomainBlocklist(frozenset())
     assert not empty.matches("doubleclick.net")
+
+
+def test_missing_bundled_blocklist_warns_once(tmp_path, monkeypatch, caplog):
+    # The warning fires on every blocklist load; unthrottled it filled the
+    # journal with thousands of lines (2026-12-20/21).  It must be logged
+    # at most once per process while behaviour stays unchanged.
+    import app.scraper.network_policy as network_policy
+
+    monkeypatch.setattr(network_policy, "_BUNDLED_BLOCKLIST", tmp_path / "missing.txt")
+    monkeypatch.setattr(network_policy, "_bundled_blocklist_missing_warned", False)
+
+    with caplog.at_level(logging.WARNING, logger="scraper-api.network_policy"):
+        first = DomainBlocklist.bundled()
+        second = DomainBlocklist.bundled()
+
+    assert len(first) == 0
+    assert len(second) == 0
+    warnings = [
+        record for record in caplog.records if "Bundled ad blocklist missing" in record.getMessage()
+    ]
+    assert len(warnings) == 1
 
 
 # ------------------------------------------------------------------ policy

@@ -48,6 +48,12 @@ DEFAULT_CAPTURE_MAX_BODY_BYTES = 64 * 1024
 
 _BUNDLED_BLOCKLIST = Path(__file__).parent / "data" / "ad_blocklist.txt"
 
+# The missing-bundled-blocklist warning is logged at most once per process:
+# it fires on *every* blocklist load (i.e. every scrape with ad blocking
+# enabled), and an unthrottled warning filled the journal with 2,343 lines
+# in a single day (2026-12-20/21, stale image predating ticket #250).
+_bundled_blocklist_missing_warned = False
+
 
 # ============================================================== blocklist
 
@@ -79,12 +85,19 @@ class DomainBlocklist:
         """Load a blocklist file.  A missing/unreadable file is a hard error
         for *custom* lists (fail fast, name the path) but falls back to the
         bundled list when the path is the bundled one and simply absent."""
+        global _bundled_blocklist_missing_warned
         path = Path(path)
         try:
             text = path.read_text(encoding="utf-8")
         except OSError as exc:
             if path == _BUNDLED_BLOCKLIST:
-                logger.warning("Bundled ad blocklist missing (%s) — ad blocking disabled", path)
+                if not _bundled_blocklist_missing_warned:
+                    _bundled_blocklist_missing_warned = True
+                    logger.warning(
+                        "Bundled ad blocklist missing (%s) — ad blocking disabled "
+                        "(warning logged once per process)",
+                        path,
+                    )
                 return cls(frozenset())
             raise ValueError(f"Ad blocklist file not readable: {path} ({exc})") from exc
         domains: set[str] = set()
