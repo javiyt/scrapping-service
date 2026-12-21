@@ -100,7 +100,12 @@ class TestHealthEndpoint:
         assert data["checks"]["search"]["configured"] is True
         assert data["checks"]["search"]["status"] == "no providers configured"
 
-    def test_deep_health_fails_after_consecutive_scrape_errors(self):
+    def test_deep_health_reports_scrape_errors_as_degraded_without_failing(self):
+        # The 2026-12-20 pattern: an upstream outage pushed the global
+        # consecutive-scrape-error counter past the threshold and the
+        # container healthcheck killed the container (exit 137). Traffic-
+        # driven error bursts must surface as *degraded* (200), never as a
+        # restart trigger — restarting cannot fix upstream behaviour.
         app.state.settings = Settings(
             api_key=VALID_API_KEY,
             health_max_consecutive_scrape_errors=2,
@@ -108,17 +113,24 @@ class TestHealthEndpoint:
         app.state.cache = MagicMock()
         app.state.cache.stats.return_value = {"total_entries": 0}
         app.state.cache.health.return_value = {"backend": "sqlite", "status": "ok"}
+        app.state.search_cache = SearchCache(
+            store=MagicMock(),
+            router=SearchRouter(SearchProviderRegistry([])),
+            config=SearchCacheConfig(),
+        )
         metrics = get_metrics()
+        metrics.reset()
         metrics.mark_scrape_success()
         metrics.mark_scrape_error()
         metrics.mark_scrape_error()
 
         response = TestClient(app).get("/health/deep")
 
-        assert response.status_code == 503
+        assert response.status_code == 200
         data = response.json()
         assert data["status"] == "degraded"
-        assert data["checks"]["scrape_errors"] == "too_many_consecutive_errors"
+        assert data["checks"]["scrape_errors"] == "degraded: too_many_consecutive_errors"
+        assert data["checks"]["consecutive_scrape_errors"] == 2
 
     def test_deep_health_reports_browser_degradation_without_failing(self):
         # The 2026-12-20 pattern: every browser fetch fails while HTTP-only

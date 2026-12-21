@@ -1740,7 +1740,11 @@ paths:
 
         restart policy never depends on an external service.  Only local infrastructure
 
-        problems (missing cache or missing search subsystem) fail the check. No
+        problems (missing cache or missing search subsystem) fail the check.
+
+        Consecutive scrape errors are **degraded, not fatal**: they are
+        traffic-driven, so restarting cannot fix them — they surface in
+        `checks.scrape_errors` and `checks.consecutive_scrape_errors`. No
 
         authentication required.
 
