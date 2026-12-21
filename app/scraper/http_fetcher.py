@@ -6,6 +6,7 @@ URL that does not require JavaScript rendering.
 
 import asyncio
 import logging
+import socket
 import time
 from typing import Any
 
@@ -170,13 +171,22 @@ class HttpFetcher:
             timeout.read,
         )
 
+        cookie_dict = cookie_header_dict(cookies) if cookies else None
         try:
             async with httpx.AsyncClient(**client_kwargs) as client:
-                response = await client.get(
-                    url,
-                    headers=headers,
-                    cookies=cookie_header_dict(cookies) if cookies else None,
-                )
+                try:
+                    response = await client.get(
+                        url,
+                        headers=headers,
+                        cookies=cookie_dict,
+                    )
+                except (httpx.ConnectTimeout, httpx.ConnectError) as connect_exc:
+                    # Broken IPv6 egress blackholes the first (AAAA) connect
+                    # attempt and httpx does not happy-eyeball, so retry once
+                    # pinned to an IPv4 address before surfacing the error.
+                    response = await self._retry_over_ipv4(client, url, headers, cookie_dict)
+                    if response is None:
+                        raise connect_exc
         except _HTTPX_TIMEOUT_EXCEPTIONS as exc:
             elapsed = int((time.monotonic() - start) * 1000)
             proxy_info = " via proxy" if proxy_url else ""
@@ -233,3 +243,65 @@ class HttpFetcher:
             headers=dict(response.headers),
             elapsed_ms=elapsed,
         )
+
+    async def _retry_over_ipv4(
+        self,
+        client: httpx.AsyncClient,
+        url: str,
+        headers: dict[str, str],
+        cookies: dict[str, str] | None,
+    ) -> httpx.Response | None:
+        """Retry a connect-phase failure pinned to an IPv4 address.
+
+        httpx/httpcore wrap the whole connect in a single ``anyio`` deadline
+        and asyncio does not happy-eyeball, so on hosts with broken IPv6
+        egress every dual-stack request dies on the AAAA attempt even though
+        IPv4 works (see the 2026-12-20 Raspberry Pi incident).  httpcore
+        honours the ``sni_hostname`` request extension for TLS SNI and
+        certificate verification, so the connection can be pinned to an IPv4
+        literal while the certificate is still validated against the real
+        hostname.
+
+        Returns the fallback response, or ``None`` when no IPv4 address is
+        available or the fallback also fails — the caller then re-raises the
+        original connect error unchanged.
+        """
+        parsed = httpx.URL(url)
+        host = parsed.host
+        try:
+            infos = await asyncio.to_thread(
+                socket.getaddrinfo,
+                host,
+                parsed.port,
+                socket.AF_INET,
+                socket.SOCK_STREAM,
+            )
+        except OSError as exc:
+            logger.warning("IPv4 fallback for %s unavailable: %s", url, exc)
+            return None
+        if not infos:
+            logger.warning("IPv4 fallback for %s unavailable: no A record", url)
+            return None
+
+        ipv4 = infos[0][4][0]
+        fallback_headers = dict(headers)
+        fallback_headers["Host"] = host
+        request = client.build_request(
+            "GET",
+            parsed.copy_with(host=ipv4),
+            headers=fallback_headers,
+            cookies=cookies,
+            extensions={"sni_hostname": host},
+        )
+        try:
+            response = await client.send(request)
+        except httpx.HTTPError as exc:
+            logger.warning("IPv4 fallback for %s (via %s) failed: %s", url, ipv4, exc)
+            return None
+
+        logger.warning(
+            "IPv4 fallback succeeded for %s (via %s) — IPv6 egress looks broken",
+            url,
+            ipv4,
+        )
+        return response
