@@ -186,6 +186,7 @@ class BrowserBackendOrchestrator:
                         url,
                         _safe_message(exc),
                     )
+                    self._metrics.mark_browser_error()
                     raise
                 logger.info(
                     "Backend %s failed for %s — %s",
@@ -199,6 +200,7 @@ class BrowserBackendOrchestrator:
                 self._metrics.inc("browser_backend_success_total", backend=backend_name)
                 if index > 0:
                     self._metrics.inc("browser_backend_fallback_total", backend=backend_name)
+                self._metrics.mark_browser_success()
                 return result
 
             # The backend returned a result, but it is unusable (empty or a
@@ -224,6 +226,11 @@ class BrowserBackendOrchestrator:
             )
 
         # No backend produced a usable result → raise the primary's error.
+        # Counted as one browser-request failure (not per backend attempt) so
+        # /health/deep can see the whole browser pipeline degrading even
+        # while HTTP-only scrapes keep the global scrape-error counter at
+        # zero (2026-12-20 camofox outage).
+        self._metrics.mark_browser_error()
         raise primary_exc if primary_exc is not None else last_exc
 
     async def health(self) -> bool:

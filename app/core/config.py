@@ -259,6 +259,10 @@ class Settings(BaseSettings):
 
     # ------------------------------------------------------------- Health
     health_max_consecutive_scrape_errors: int = Field(default=5, ge=1)
+    # Browser-backend-only threshold for /health/deep. Reported as degraded
+    # (never fatal): the restart policy must not depend on external browser
+    # backends, but the degradation must be visible.
+    health_max_consecutive_browser_errors: int = Field(default=5, ge=1)
 
     # ------------------------------------------------------------- Runtime
     config_path: str = Field(default="", alias="CONFIG_PATH")
