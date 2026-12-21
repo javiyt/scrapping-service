@@ -108,3 +108,37 @@ Keep `scraper-api.container` as today and leave `search.providers.*.enabled`
 and `camofox.enabled` false in the config — the service runs with plain
 HTTP/Botasaurus scraping and no search.  This path is unchanged and
 remains the minimal deployment.
+
+## IPv6 egress health (Raspberry Pi)
+
+The 2026-12-20 incident: the Pi advertised an IPv6 default route (via Router
+Advertisement) but only received ULA addresses (`fd00::/8` — not routable on
+the public Internet, no global `2000::/3` prefix). IPv6 egress was a
+blackhole: every dual-stack request that tried AAAA first hung until its
+connect budget expired (~132 failed fetches, zero successes for
+Cloudflare-hosted feeds), while IPv4 worked fine. Clients without happy
+eyeballs (httpx/httpcore, Firefox, …) cannot recover on their own.
+
+`scripts/ipv6-egress-check.sh` detects this state on the host:
+
+```bash
+./scripts/ipv6-egress-check.sh            # report; exit 1 when egress is broken
+./scripts/ipv6-egress-check.sh --fix      # disable IPv6 on active NM connections
+./scripts/ipv6-egress-check.sh --restore  # re-enable IPv6 (ipv6.method auto)
+```
+
+- Check mode is read-only and safe to run anywhere; run it on the **host**
+  (it inspects host networking — inside a bridge-networked container it would
+  only see the container's own netns).
+- `--fix` / `--restore` change NetworkManager configuration and reactivate
+  the connection; this can briefly drop the network (and your SSH session).
+  Prefix with `sudo` if polkit requires it.
+- The proper fix is on the router: give it a real IPv6 prefix (global
+  `2000::/3`) instead of advertising a default route with only ULA
+  addresses. Once the router is fixed, `--restore` re-enables IPv6.
+
+The service is hardened against this failure class as well: the HTTP fetcher
+retries connect-phase failures pinned to IPv4 (keeping the original hostname
+for TLS SNI and certificate verification), and `/health/deep` reports
+consecutive scrape errors as *degraded* rather than failing, so an upstream
+outage no longer triggers a container restart.
