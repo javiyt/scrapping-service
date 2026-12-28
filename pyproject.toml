@@ -26,7 +26,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-mcp = ["mcp>=2.3.0,<3"]
+mcp = ["mcp>=2.4.1,<3"]
 search-ddgs = ["ddgs>=9.16.1,<10"]
 redis = ["redis>=8.2.1,<9"]
 
